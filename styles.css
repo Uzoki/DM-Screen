@@ -36,7 +36,7 @@ html {
     --page-pad-bottom: 20px;
     --initiative-col-min: 450px;
     --dice-col-min: 320px;
-    --tracker-cols: 40px 1fr 38px 48px 24px 22px 24px;
+    --tracker-cols: 40px 1fr 38px 100px 24px 22px 24px;
     --font-display: 'Cinzel', Georgia, 'Times New Roman', serif;
     --font-body: 'Inter', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
     --font-mono: 'JetBrains Mono', 'SFMono-Regular', Consolas, monospace;
@@ -794,7 +794,7 @@ button {
     border: 1px solid var(--border);
     border-left: 3px solid var(--gold);
     border-radius: 6px;
-    padding: 18px 9px;
+    padding: 5px 9px;
     cursor: pointer;
 }
 
@@ -867,9 +867,10 @@ input.row-ini {
     background: none;
     border: none;
     color: var(--gold-bright);
-    font-size: 0.95rem;
+    font-size: 0.8rem;
     line-height: 1;
-    padding: 2px 4px;
+    padding: 0 6px;
+    height: 14px;
 }
 
 .tie-btn:hover {
@@ -1427,7 +1428,8 @@ input.row-ini {
 .tracker-row input.row-stat {
     width: 100%;
     min-width: 0;
-    padding: 6px 2px;
+    height: 30px;
+    padding: 0 2px;
     text-align: center;
     font-family: var(--font-mono);
     font-weight: 700;
@@ -1557,7 +1559,7 @@ input.row-ini {
 
 .roll-dock {
     position: fixed;
-    bottom: 14px;
+    top: calc(var(--header-h) + 8px);
     left: 8px;
     z-index: 44;
     display: flex;
@@ -1571,8 +1573,13 @@ input.row-ini {
 .roll-cards {
     display: flex;
     flex-wrap: wrap;
-    align-items: flex-end;
+    align-items: flex-start;
     gap: 8px;
+}
+
+/* While a pane is maximized the top bar is hidden, so the pop-ups move up to the very top. */
+body.pane-maximized .roll-dock {
+    top: 8px;
 }
 
 .roll-dock-clear {
@@ -2352,7 +2359,7 @@ details.condition-dropdown[open] summary::before {
     }
 
     :root {
-        --tracker-cols: 34px 1fr 34px 44px 22px 20px 20px;
+        --tracker-cols: 34px 1fr 34px 92px 22px 20px 20px;
     }
 
     .tracker-row,
@@ -2408,4 +2415,208 @@ details.condition-dropdown[open] summary::before {
 .saved-empty {
     color: var(--text-muted);
     font-style: italic;
+}
+
+
+/* ===== CURRENT / MAX HP IN THE TURN ORDER ===== */
+
+.hp-cell {
+    display: flex;
+    align-items: center;
+    gap: 3px;
+    min-width: 0;
+}
+
+.hp-slash {
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 0.8rem;
+}
+
+.row-hp-btn {
+    flex: 1 1 0;
+    min-width: 0;
+    height: 30px;
+    padding: 0 2px;
+    text-align: center;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    color: var(--text);
+    font-family: var(--font-mono);
+    font-weight: 700;
+    font-size: 0.8rem;
+}
+
+.row-hp-btn:hover {
+    border-color: var(--gold);
+    color: var(--gold-bright);
+}
+
+.tracker-row .hp-cell input.row-stat {
+    flex: 1 1 0;
+    width: auto;
+}
+
+/* ===== RECHARGE ROLL RESULT (inside a roll pop-up) ===== */
+
+.roll-card-status {
+    margin-top: 5px;
+    font-size: 0.68rem;
+    font-weight: 700;
+}
+
+.roll-card-status:empty {
+    display: none;
+}
+
+.roll-card-status.ok {
+    color: #39e75f;
+}
+
+.roll-card-status.bad {
+    color: #ff4136;
+}
+
+/* ===== DAMAGE / HEALING POP-UP ===== */
+
+.modal-hint {
+    margin: -6px 0 10px;
+    font-size: 0.74rem;
+    color: var(--text-muted);
+}
+
+/* ===== IMPORT / EXPORT ===== */
+
+.header-title-group {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+
+.header-file-btn {
+    padding: 6px 12px;
+    font-size: 0.75rem;
+}
+
+.drop-overlay {
+    position: fixed;
+    inset: 0;
+    z-index: 80;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    background: rgba(0, 0, 0, 0.72);
+    pointer-events: none;
+}
+
+.drop-overlay.hidden {
+    display: none !important;
+}
+
+.drop-overlay-box {
+    padding: 40px 64px;
+    border: 3px dashed var(--gold-bright);
+    border-radius: 14px;
+    background: var(--surface);
+    color: var(--gold-bright);
+    font-family: var(--font-display);
+    font-size: 1.3rem;
+    text-align: center;
+}
+
+/* The one window every import uses */
+.modal-box.modal-wide {
+    max-width: 640px;
+    max-height: 88vh;
+    display: flex;
+    flex-direction: column;
+}
+
+#modalMessage.modal-title {
+    font-family: var(--font-display);
+    font-size: 0.95rem;
+    color: var(--gold-bright);
+    margin-bottom: 10px;
+}
+
+.modal-details {
+    overflow-y: auto;
+    margin-bottom: 14px;
+    padding-right: 4px;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+}
+
+.modal-details.hidden {
+    display: none;
+}
+
+.report-block {
+    margin-bottom: 8px;
+}
+
+.report-text {
+    margin: 0 0 6px;
+    font-size: 0.8rem;
+    color: var(--text);
+}
+
+.report-heading {
+    margin: 8px 0 3px;
+    font-size: 0.78rem;
+    font-weight: 700;
+}
+
+.report-heading.report-ok {
+    color: var(--success);
+}
+
+.report-heading.report-warn {
+    color: var(--gold-bright);
+}
+
+.report-heading.report-error {
+    color: #e0766d;
+}
+
+.report-lines {
+    margin: 0 0 4px;
+    padding-left: 18px;
+    font-size: 0.78rem;
+    color: var(--text);
+}
+
+.report-lines li {
+    margin: 3px 0;
+    overflow-wrap: anywhere;
+    white-space: pre-wrap;
+}
+
+.report-lines li.report-code {
+    font-family: var(--font-mono);
+    font-size: 0.72rem;
+    color: var(--text-muted);
+}
+
+.report-radio {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    margin: 4px 0;
+    font-size: 0.78rem;
+    color: var(--text);
+    cursor: pointer;
+}
+
+.report-radio input {
+    accent-color: var(--gold);
+}
+
+.imported-actions {
+    display: flex;
+    justify-content: flex-end;
+    margin: 6px 0;
 }

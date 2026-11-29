@@ -16,6 +16,8 @@ let idCounter = 0;           // used to give each combatant a unique id
 let selectedIds = new Set(); // ids of the combatant(s) currently highlighted for swapping
 let playerProfiles = {};    // remembered AC/HP of manually added combatants, by lowercase name: { gronja: { ac: 17, hp: 45 } }
 let undoStack = [];          // snapshots of "combatants" taken right before each change
+let suspendSaving = false;   // set while a backup is being restored, so nothing overwrites the restored data
+let latestRollTotal = 0;     // the total of the most recent dice roll; it pre-fills the damage / healing pop-up
 
 // Time-tracking state: when the day started, and how long the party
 // has been adventuring since then. "Current time" is never stored
@@ -74,6 +76,7 @@ const CLOSED_EYE_SVG =
 let savedMobState = null; // mob attack calculator values restored from storage, applied once on page load
 
 function save() {
+  if (suspendSaving) return;
   const attacksEl = document.getElementById('mobAttacksInput');
   const bonusEl = document.getElementById('mobBonusInput');
   const acEl = document.getElementById('mobACInput');
@@ -102,6 +105,7 @@ function load() {
     if (raw) {
       const data = JSON.parse(raw);
       combatants = data.combatants || [];
+      combatants.forEach(normalizeHpFields);
       round = typeof data.round === 'number' ? data.round : 1;
       savedMobState = data.mob || null;
       playerProfiles = data.players && typeof data.players === 'object' ? data.players : {};
@@ -138,20 +142,38 @@ function makeCombatant(name, initiative, extra) {
     initiative: initiative,
     isHidden: false,
     ac: null,
-    hp: null
+    hp: null,
+    maxHp: null
   };
   if (extra && extra.statBlockId) {
     combatant.statBlockId = extra.statBlockId;
     combatant.ac = typeof extra.ac === 'number' ? extra.ac : null;
     combatant.hp = typeof extra.hp === 'number' ? extra.hp : null;
+    combatant.maxHp = combatant.hp;
   } else {
     const profile = playerProfiles[String(name).trim().toLowerCase()];
     if (profile) {
       if (typeof profile.ac === 'number') combatant.ac = profile.ac;
-      if (typeof profile.hp === 'number') combatant.hp = profile.hp;
+      // A remembered player starts at full health: the remembered max HP (or, in data saved by an
+      // older version, the remembered HP number).
+      if (typeof profile.maxHp === 'number') {
+        combatant.maxHp = profile.maxHp;
+        combatant.hp = profile.maxHp;
+      } else if (typeof profile.hp === 'number') {
+        combatant.maxHp = profile.hp;
+        combatant.hp = profile.hp;
+      }
     }
   }
   return combatant;
+}
+
+// Data saved by an older version only has one HP number. That number becomes both the current and the
+// max HP, so the two HP fields are always consistent.
+function normalizeHpFields(c) {
+  if (!c || typeof c !== 'object') return;
+  if (typeof c.hp !== 'number') c.hp = null;
+  if (typeof c.maxHp !== 'number') c.maxHp = c.hp;
 }
 
 // Returns the list sorted highest initiative first. When two combatants
@@ -194,7 +216,11 @@ function render() {
       <input class="row-ini" type="number" value="${escapeHtml(c.initiative)}" data-id="${c.id}" />
       <div class="name-cell"><input class="row-name" type="text" value="${escapeHtml(c.name)}" data-id="${c.id}" /></div>
       <input class="row-stat row-ac" type="number" value="${statFieldValue(c.ac)}" data-id="${c.id}" data-field="ac" placeholder="AC" aria-label="AC" />
-      <input class="row-stat row-hp" type="number" value="${statFieldValue(c.hp)}" data-id="${c.id}" data-field="hp" placeholder="HP" aria-label="HP" />
+      <div class="hp-cell">
+        <button type="button" class="row-hp-btn" data-id="${c.id}" title="Click to apply damage or healing" aria-label="Current HP of ${escapeHtml(c.name)}: click to apply damage or healing">${typeof c.hp === 'number' ? c.hp : '&ndash;'}</button>
+        <span class="hp-slash">/</span>
+        <input class="row-stat row-maxhp" type="number" value="${statFieldValue(c.maxHp)}" data-id="${c.id}" data-field="maxHp" placeholder="Max" aria-label="Max HP" />
+      </div>
       <div class="tie-arrows">
         ${showUp ? `<button class="tie-btn tie-up" data-id="${c.id}" aria-label="Move up">▲</button>` : ''}
         ${showDown ? `<button class="tie-btn tie-down" data-id="${c.id}" aria-label="Move down">▼</button>` : ''}
@@ -1147,6 +1173,8 @@ function renderDiceResult(sides, rolls) {
     })
     .join(', ');
 
+  latestRollTotal = total;
+
   let html = `<strong>${sum}</strong> [${rollsHtml}]`;
   if (hasModifier) {
     html += ` + ${modifier} = <strong>${total}</strong>`;
@@ -1643,7 +1671,8 @@ function renderDataEntryHtml(entry) {
   if (entry.lazy) {
     lazyEntryHtml.set(entry.id, entry.html || '');
     return (
-      '<details class="condition-dropdown" id="' + entry.id + '" data-lazy="1">' +
+      '<details class="condition-dropdown" id="' + entry.id + '" data-lazy="1"' +
+      (entry.combatName ? ' data-combat-name="' + escapeHtml(entry.combatName) + '"' : '') + '>' +
       '<summary>' + entry.title + '</summary>' +
       '<div class="condition-body"></div>' +
       '</details>'
@@ -1670,6 +1699,13 @@ function fillLazyEntry(el, skipHighlight) {
   if (!body) return;
   body.innerHTML = lazyEntryHtml.get(el.id) || '';
   enrichStatBlocks(body);
+  if (importedDomIdToRawId.has(el.id)) {
+    body.insertAdjacentHTML(
+      'beforeend',
+      '<div class="imported-actions"><button type="button" class="btn-danger" data-imported-action="delete-monster" data-imported-id="' +
+        escapeHtml(importedDomIdToRawId.get(el.id)) + '">Delete this imported stat block</button></div>'
+    );
+  }
   addSearchBarTo(el);
   if (!skipHighlight && lastHighlight) {
     highlightMatchesWithin(el, lastHighlight.terms, lastHighlight.wholeWord);
@@ -1807,6 +1843,7 @@ function renderDataDrivenReferenceSections() {
     if (itemsList) itemsList.insertAdjacentHTML('beforeend', renderDataEntryHtml(MAGIC_ITEMS_DATA));
   }
   if (typeof MONSTERS_DATA !== 'undefined') renderDataSection(MONSTERS_DATA, 'monstersContainer');
+  renderImportedLibrary();
   applyDefaultOpenState();
 }
 
@@ -2442,7 +2479,7 @@ function claimCombatantName(baseName) {
 function addMonsterToCombat(detailsEl, mode) {
   const summaryEl = detailsEl.querySelector(':scope > summary');
   const statBlockEl = detailsEl.querySelector('.stat-block');
-  const baseName = (summaryEl ? summaryEl.textContent : detailsEl.id).trim();
+  const baseName = (detailsEl.dataset.combatName || (summaryEl ? summaryEl.textContent : detailsEl.id)).trim();
 
   const modifier = readInitiativeModifier(statBlockEl);
   const roll = rollInitiativeD20(mode);
@@ -2607,15 +2644,19 @@ function getCounterSpellIndex() {
   return counterSpellIndex;
 }
 
+// Works out the checkbox rows of a stat block from its HTML (no caching).
+function computeCounterGroups(html) {
+  const reactions = scReactionCount(html);
+  return [
+    { key: 'reactions', kind: 'reaction', label: reactions > 1 ? 'Reactions' : 'Reaction', count: reactions, usedByDefault: 0, tag: '' }
+  ].concat(scExtractGroups(html, getCounterSpellIndex()));
+}
+
 // Every stat block gets a Reaction row first (one box, or as many as the stat block says it has).
 function getCounterGroups(statBlockId) {
   let groups = counterGroupCache.get(statBlockId);
   if (!groups) {
-    const html = lazyEntryHtml.get(statBlockId) || '';
-    const reactions = scReactionCount(html);
-    groups = [
-      { key: 'reactions', kind: 'reaction', label: reactions > 1 ? 'Reactions' : 'Reaction', count: reactions, usedByDefault: 0, tag: '' }
-    ].concat(scExtractGroups(html, getCounterSpellIndex()));
+    groups = computeCounterGroups(lazyEntryHtml.get(statBlockId) || '');
     counterGroupCache.set(statBlockId, groups);
   }
   return groups;
@@ -2713,6 +2754,7 @@ function loadSavedEncounters() {
     if (!raw) return;
     const data = JSON.parse(raw);
     savedEncounters = Array.isArray(data.encounters) ? data.encounters : [];
+    savedEncounters.forEach((enc) => (enc.combatants || []).forEach(normalizeHpFields));
     lastEncounterName = typeof data.lastName === 'string' ? data.lastName : '';
     encounterIdCounter = savedEncounters.length;
   } catch (err) {
@@ -2720,11 +2762,14 @@ function loadSavedEncounters() {
   }
 }
 
-function persistSavedEncounters() {
+function persistSavedEncounters(silent) {
+  if (suspendSaving) return false;
   try {
     localStorage.setItem(SAVED_ENCOUNTERS_KEY, JSON.stringify({ encounters: savedEncounters, lastName: lastEncounterName }));
+    return true;
   } catch (err) {
-    showToast('Could not store the saved encounters in this browser');
+    if (!silent) showToast('Could not store the saved encounters in this browser');
+    return false;
   }
 }
 
@@ -2743,7 +2788,7 @@ function renderSavedEncounters() {
         .map((c) => {
           const bits = ['Init ' + c.initiative];
           if (typeof c.ac === 'number') bits.push('AC ' + c.ac);
-          if (typeof c.hp === 'number') bits.push('HP ' + c.hp);
+          if (typeof c.hp === 'number') bits.push('HP ' + c.hp + (typeof c.maxHp === 'number' ? '/' + c.maxHp : ''));
           return '<li>' + escapeHtml(c.name) + (c.isHidden ? ' (hidden)' : '') + ' \u2014 ' + escapeHtml(bits.join(', ')) + '</li>';
         })
         .join('');
@@ -2871,6 +2916,7 @@ function loadSavedEncounter(encId) {
   let skipped = 0;
   enc.combatants.forEach((saved) => {
     const copy = JSON.parse(JSON.stringify(saved));
+    normalizeHpFields(copy);
     if (copy.statBlockId) {
       copy.name = nameForLoadedCombatant(copy.name);
     } else if (combatants.some((c) => c.name.trim().toLowerCase() === String(copy.name).trim().toLowerCase())) {
@@ -3800,7 +3846,7 @@ function rememberPlayerStat(combatant, field) {
 function commitStatEdit(input) {
   const combatant = combatants.find((c) => c.id === input.dataset.id);
   if (!combatant) return;
-  const field = input.dataset.field === 'hp' ? 'hp' : 'ac';
+  const field = input.dataset.field === 'maxHp' ? 'maxHp' : 'ac';
 
   const raw = input.value.trim();
   const parsed = raw === '' ? null : parseFloat(raw);
@@ -3812,6 +3858,12 @@ function commitStatEdit(input) {
 
   pushUndoSnapshot();
   combatant[field] = value;
+  // The first time a max HP is typed in, the combatant starts at full health.
+  if (field === 'maxHp' && value !== null && typeof combatant.hp !== 'number') {
+    combatant.hp = value;
+    const hpButton = document.querySelector('.row-hp-btn[data-id="' + combatant.id + '"]');
+    if (hpButton) hpButton.textContent = value;
+  }
   rememberPlayerStat(combatant, field);
   save();
 }
@@ -3914,6 +3966,14 @@ function enrichTextNode(node, refIndex, diceOnly) {
     found.push({ start: m.index, end: m.index + m[0].length, kind: 'roll', value: m[0] });
   }
 
+  if (!diceOnly) {
+    // "Recharge 6" and "Recharge 4-6" (any kind of dash) are NOT dice modifiers: they roll a d6.
+    const rechargeRe = /\bRecharge\s+([1-6])(?:\s*[-\u2013\u2014\u2212]\s*([1-6]))?(?![0-9])/gi;
+    while ((m = rechargeRe.exec(norm)) !== null) {
+      found.push({ start: m.index, end: m.index + m[0].length, kind: 'recharge', value: m[1] });
+    }
+  }
+
   if (!diceOnly && refIndex.regexSource) {
     const refRe = new RegExp(refIndex.regexSource, 'gi');
     while ((m = refRe.exec(norm)) !== null) {
@@ -3944,6 +4004,11 @@ function enrichTextNode(node, refIndex, diceOnly) {
       span.className = 'stat-click stat-roll';
       span.dataset.roll = f.value.replace(/\s+/g, ' ').trim();
       span.setAttribute('role', 'button');
+    } else if (f.kind === 'recharge') {
+      span.className = 'stat-click stat-recharge';
+      span.dataset.recharge = f.value;
+      span.setAttribute('role', 'button');
+      span.title = 'Roll a d6 to see if this ability recharges';
     } else {
       span.className = 'stat-click stat-ref';
       span.dataset.ref = f.value;
@@ -4018,6 +4083,7 @@ function appendRollChips(container, parsed, rolls, total) {
 }
 
 function updateRollCard(card, parsed, result) {
+  latestRollTotal = result.total;
   card.querySelector('.roll-card-total').textContent = result.total;
   const modeText = result.mode === 'advantage' ? ' (advantage)' : result.mode === 'disadvantage' ? ' (disadvantage)' : '';
   card.querySelector('.roll-card-expr').textContent =
@@ -4232,6 +4298,224 @@ function rollFromStatBlock(expression, sourceEl) {
   trimRollCards();
 }
 
+// ---- RECHARGE ROLLS ----
+// "Recharge 4-6" means: roll a d6; on a 4, 5 or 6 the ability is available again. Clicking it rolls that d6
+// and, when the ability is shown in the Combat pane and has its own checkbox, unticks the box on a success.
+
+// The bold name that sits in front of a clickable value ("Fire Breath (Recharge 5-6)"), without the final dot.
+function getAbilityLabelFor(el) {
+  const block = el.closest ? el.closest('p, li') : null;
+  if (!block) return '';
+  let strong = null;
+  block.querySelectorAll('strong').forEach((s) => {
+    if (s === el || s.contains(el) || (s.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING)) strong = s;
+  });
+  return strong ? strong.textContent.trim().replace(/[.:]+$/, '').trim() : '';
+}
+
+// The ability's name without any bracketed notes, normalised so two spellings of it compare equal.
+function counterBaseName(label) {
+  return scNorm(String(label).replace(/\([^)]*\)/g, ' ').replace(/[.:]+\s*$/, ''));
+}
+
+// Finds the combatant and the checkbox row that belong to a recharge value clicked in the Combat pane.
+function findRechargeTargetFor(el) {
+  const entry = el.closest ? el.closest('.combat-statblock-entry') : null;
+  if (!entry) return null;
+  const combatant = combatants.find((c) => c.id === entry.dataset.combatantId);
+  if (!combatant || !combatant.statBlockId) return null;
+  const label = getAbilityLabelFor(el);
+  if (!label) return null;
+  const wanted = counterBaseName(label);
+  const candidates = getCounterGroups(combatant.statBlockId).filter((g) => g.kind === 'recharge' && counterBaseName(g.label) === wanted);
+  if (candidates.length !== 1) return null;
+  return { combatant: combatant, group: candidates[0], entry: entry };
+}
+
+// A recharged ability is available again, so its box is unticked. Returns true if a box was changed.
+function applyRechargeToCheckbox(target) {
+  if (!target) return false;
+  const state = getCounterState(target.combatant, target.group);
+  if (!state.some(Boolean)) return false;
+  if (!target.combatant.counters) target.combatant.counters = {};
+  target.combatant.counters[target.group.key] = state.map(() => false);
+  target.entry.querySelectorAll('.counter-box').forEach((box) => {
+    if (box.dataset.key === target.group.key) box.checked = false;
+  });
+  combatStatBlockKey = computeCombatStatBlockKey();
+  save();
+  return true;
+}
+
+function updateRechargeCard(card, minValue, die, boxChanged) {
+  const ok = die >= minValue;
+  card.querySelector('.roll-card-total').textContent = die;
+  card.querySelector('.roll-card-expr').textContent = 'Recharge ' + (minValue >= 6 ? '6' : minValue + '\u20136') + ' (d6)';
+  const rollsEl = card.querySelector('.roll-card-rolls');
+  rollsEl.innerHTML = '';
+  const chip = document.createElement('span');
+  chip.className = 'roll-chip' + (ok ? ' roll-chip-max' : ' roll-chip-min');
+  chip.textContent = die;
+  rollsEl.appendChild(chip);
+  const statusEl = card.querySelector('.roll-card-status');
+  statusEl.className = 'roll-card-status ' + (ok ? 'ok' : 'bad');
+  statusEl.textContent = ok ? (boxChanged ? 'Recharged! Box unticked.' : 'Recharged!') : 'Not recharged.';
+}
+
+function rollRechargeFromStatBlock(minValue, sourceEl) {
+  const abilityLabel = getAbilityLabelFor(sourceEl);
+  const abilityName = abilityLabel.replace(/\s*\([^)]*\)/g, '').trim() || 'Ability';
+  const target = findRechargeTargetFor(sourceEl);
+  const who = getRollOwnerName(sourceEl);
+  const what = abilityName + ' recharge';
+
+  let die = rollDie(6);
+  let boxChanged = die >= minValue ? applyRechargeToCheckbox(target) : false;
+
+  const cardsEl = document.getElementById('rollCards');
+  if (!cardsEl || !syncRollDock()) {
+    showToast(
+      (who ? who + ': ' : '') + what + ' (' + (minValue >= 6 ? '6' : minValue + '\u20136') + '): rolled ' + die + ' \u2014 ' +
+        (die >= minValue ? 'recharged!' : 'not recharged.'),
+      5000
+    );
+    return;
+  }
+
+  const card = document.createElement('div');
+  card.className = 'roll-card';
+  card.innerHTML =
+    '<button type="button" class="roll-card-close" aria-label="Close">\u00d7</button>' +
+    '<div class="roll-card-who"></div>' +
+    '<div class="roll-card-what"></div>' +
+    '<div class="roll-card-total"></div>' +
+    '<div class="roll-card-expr"></div>' +
+    '<div class="roll-card-rolls"></div>' +
+    '<div class="roll-card-status"></div>' +
+    '<div class="roll-card-actions"><button type="button" class="btn-secondary roll-card-reroll">Reroll</button></div>';
+  card.querySelector('.roll-card-who').textContent = who;
+  card.querySelector('.roll-card-what').textContent = what;
+  card.title = [who, what].filter(Boolean).join(' \u00b7 ');
+  updateRechargeCard(card, minValue, die, boxChanged);
+
+  card.querySelector('.roll-card-close').addEventListener('click', () => {
+    card.remove();
+    updateRollDock();
+  });
+  card.querySelector('.roll-card-reroll').addEventListener('click', () => {
+    die = rollDie(6);
+    boxChanged = die >= minValue ? applyRechargeToCheckbox(findRechargeTargetFor(sourceEl)) : false;
+    updateRechargeCard(card, minValue, die, boxChanged);
+  });
+
+  cardsEl.appendChild(card);
+  trimRollCards();
+}
+
+// ---- DAMAGE / HEALING POP-UP (click a combatant's current HP) ----
+// Works like Improved Initiative: one number field, already filled with the total of the latest dice roll.
+// A positive number is damage (HP never drops below 0); a negative number is healing (never above max HP).
+
+function showDamagePrompt(combatant) {
+  return new Promise((resolve) => {
+    const overlay = document.getElementById('modalOverlay');
+    const messageEl = document.getElementById('modalMessage');
+    const buttonsEl = document.getElementById('modalButtons');
+
+    const hpText =
+      typeof combatant.hp === 'number'
+        ? ' (HP ' + combatant.hp + (typeof combatant.maxHp === 'number' ? '/' + combatant.maxHp : '') + ')'
+        : '';
+    messageEl.textContent = 'Apply damage or healing to ' + combatant.name + hpText;
+    buttonsEl.innerHTML = '';
+
+    const hint = document.createElement('p');
+    hint.className = 'modal-hint';
+    hint.textContent = 'A positive number is damage. A negative number is healing.';
+    messageEl.insertAdjacentElement('afterend', hint);
+
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.step = '1';
+    input.className = 'modal-input';
+    input.value = String(latestRollTotal);
+    hint.insertAdjacentElement('afterend', input);
+
+    const finish = (value) => {
+      hint.remove();
+      input.remove();
+      overlay.classList.add('hidden');
+      resolve(value);
+    };
+    const submit = () => {
+      const amount = parseInt(input.value, 10);
+      if (isNaN(amount)) {
+        showToast('Enter a whole number');
+        input.focus();
+        return;
+      }
+      finish(amount);
+    };
+
+    const okBtn = document.createElement('button');
+    okBtn.textContent = 'Apply';
+    okBtn.className = 'btn-primary';
+    okBtn.addEventListener('click', submit);
+    const cancelBtn = document.createElement('button');
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.className = 'btn-secondary';
+    cancelBtn.addEventListener('click', () => finish(null));
+    buttonsEl.appendChild(okBtn);
+    buttonsEl.appendChild(cancelBtn);
+
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submit();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(null);
+      }
+    });
+
+    overlay.classList.remove('hidden');
+    input.focus();
+    input.select();
+  });
+}
+
+function applyDamageOrHealing(combatant, amount) {
+  if (amount === 0) return;
+  const max = typeof combatant.maxHp === 'number' ? combatant.maxHp : null;
+  const current = typeof combatant.hp === 'number' ? combatant.hp : max;
+  if (current === null) return;
+
+  pushUndoSnapshot();
+  let message;
+  if (amount > 0) {
+    combatant.hp = Math.max(0, current - amount);
+    message = amount + ' damage applied to ' + combatant.name + '.';
+  } else {
+    const healed = -amount;
+    combatant.hp = max === null ? current + healed : Math.min(max, current + healed);
+    message = healed + ' HP restored to ' + combatant.name + '.';
+  }
+  render();
+  showToast(message + ' HP is now ' + combatant.hp + (max !== null ? '/' + max : '') + '.', 3500);
+}
+
+async function openDamagePrompt(id) {
+  const combatant = combatants.find((c) => c.id === id);
+  if (!combatant) return;
+  if (typeof combatant.hp !== 'number' && typeof combatant.maxHp !== 'number') {
+    showToast('Type a max HP for ' + combatant.name + ' first');
+    return;
+  }
+  const amount = await showDamagePrompt(combatant);
+  if (amount === null) return;
+  applyDamageOrHealing(combatant, amount);
+}
+
 // ---- REFERENCE POP-UPS IN THE COMBAT PANE ----
 // When the Reference pane is hidden (the Combat pane is maximized), clicking a
 // spell or condition in the Combat pane's stat block shows that Reference
@@ -4292,6 +4576,7 @@ function showReferencePopup(targetId) {
         child.tagName === 'DETAILS' ||
         child.classList.contains('dropdown-search-row') ||
         child.classList.contains('add-to-combat-row') ||
+        child.classList.contains('imported-actions') ||
         child.classList.contains('condition-list')
       ) {
         return;
@@ -4321,7 +4606,8 @@ function openStatReference(targetId, sourceEl) {
 }
 
 function handleStatClick(el) {
-  if (el.dataset.roll) rollFromStatBlock(el.dataset.roll, el);
+  if (el.dataset.recharge) rollRechargeFromStatBlock(parseInt(el.dataset.recharge, 10), el);
+  else if (el.dataset.roll) rollFromStatBlock(el.dataset.roll, el);
   else if (el.dataset.ref) openStatReference(el.dataset.ref, el);
 }
 
@@ -5142,6 +5428,2016 @@ function updateScrollNav() {
   nav.classList.toggle('visible', canScrollUp || canScrollDown);
 }
 
+// ====================================================================
+// IMPORT / EXPORT
+// ====================================================================
+// Export: one JSON file with everything this site keeps in the browser (turn order, round, time and date,
+// remembered players, saved encounters, imported stat blocks and spells).
+// Import: that same backup (it replaces everything after one confirmation), or files made by Improved
+// Initiative (library exports in the new or the old format, single stat block files, plain lists of stat
+// blocks, DnDAppFile XML). Improved Initiative files only ADD things; nothing is ever deleted by them.
+// Every import uses exactly ONE pop-up window. The same window shows "Reading files", then (only if a
+// choice is needed) the choices, then the result.
+
+const BACKUP_MARKER_KEY = 'DMScreenBackup';
+const BACKUP_VERSION = 1;
+const LOCAL_STORAGE_PREFIX = 'dmScreen';
+const IMPORT_DB_NAME = 'dmScreenImportedLibrary';
+const IMPORT_DB_STORE = 'items';
+const REPORT_LIST_LIMIT = 6;       // up to this many names are listed one by one; more than that becomes one count line
+const REPORT_DETAIL_LIMIT = 10;    // longest list of problem lines shown
+const IMPORTED_MONSTERS_ID = 'monsters-imported';
+const IMPORTED_SPELLS_ID = 'spells-imported';
+
+let importedCreatures = new Map();   // Improved Initiative id -> stat block object (as stored, Improved Initiative shape)
+let importedSpells = new Map();      // Improved Initiative id -> spell object
+const importedDomIdToRawId = new Map();   // "monster-imported-..." / "spell-imported-..." -> Improved Initiative id
+let importedDbPromise = null;
+let importInProgress = false;
+let importedLoadWarningShown = false;
+let siteNameIndex = null;
+
+// ---- small helpers ----
+
+function toNumber(value, fallback) {
+  if (typeof value === 'number') return isFinite(value) ? value : fallback;
+  if (value === null || value === undefined || value === '') return fallback;
+  const n = parseFloat(String(value).replace(/,/g, ''));
+  return isFinite(n) ? n : fallback;
+}
+
+function normalizeNameKey(name) {
+  return String(name == null ? '' : name)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]/g, '');
+}
+
+function slugifyForId(text) {
+  const slug = String(text)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+  return slug || 'item';
+}
+
+function shortHash(text) {
+  let h = 5381;
+  const s = String(text);
+  for (let i = 0; i < s.length; i++) h = ((h * 33) ^ s.charCodeAt(i)) >>> 0;
+  return h.toString(36);
+}
+
+// The same rule Improved Initiative uses to make an id from a name: spaces become "_", other symbols go.
+function makeIIId(name) {
+  const id = String(name == null ? '' : name).replace(/ /g, '_').replace(/[^a-zA-Z0-9_]/g, '');
+  return id || 'item_' + shortHash(String(name));
+}
+
+function ucFirst(text) {
+  const s = String(text == null ? '' : text).trim();
+  return s.charAt(0).toUpperCase() + s.slice(1);
+}
+
+function titleCaseWords(text) {
+  const small = { or: 1, of: 1, and: 1, the: 1, in: 1, on: 1, to: 1, a: 1, an: 1 };
+  return String(text == null ? '' : text)
+    .trim()
+    .split(/\s+/)
+    .map((word, index) => {
+      const leadMatch = /^\(+/.exec(word);
+      const lead = leadMatch ? leadMatch[0] : '';
+      const rest = word.slice(lead.length);
+      if (index > 0 && small[rest.toLowerCase()]) return lead + rest.toLowerCase();
+      return lead + rest.split('-').map((part) => part.charAt(0).toUpperCase() + part.slice(1)).join('-');
+    })
+    .join(' ');
+}
+
+function signedNumber(n) {
+  return (n >= 0 ? '+' : '-') + Math.abs(n);
+}
+
+function plural(n, one, many) {
+  return n + ' ' + (n === 1 ? one : many);
+}
+
+// ---- the names of everything that is already on the site ----
+
+// Two spellings of the same source must compare equal ("MM'25" and "Monster Manual (2025)", "Tome Of Beasts" and
+// "Tome of Beasts"), but different books or editions must NOT ("Tome of Beasts" and "Tome of Beasts 2", the 2014
+// and the 2024 rules). So: only capitals, accents, punctuation and spaces are ignored, digits always count, and a
+// few known spellings of the same book are listed by hand.
+function normalizeSourceKey(source) {
+  let s = String(source == null ? '' : source)
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[\u2018\u2019`\u00b4]/g, "'")
+    .trim();
+  if (/^(monster manual|mm)\s*[(\[]?\s*('?25|'?24|2025|2024)\s*[)\]]?$/.test(s)) return 'monstermanual2024';
+  if (/^(monster manual|mm)(\s*[(\[]?\s*('?14|2014)\s*[)\]]?)?$/.test(s)) return 'monstermanual';
+  s = s.replace(/\bdecent to avernus\b/, 'descent into avernus');
+  if (s === 'oota') s = 'out of the abyss';
+  return s.replace(/[^a-z0-9]/g, '');
+}
+
+// The Source line of a stat block of this site ("Source  Monster Manual (2025)"), or "" if it has none.
+function sourceOfStatBlockHtml(html) {
+  const match = /<p class="stat-source"><strong>Source<\/strong>\s*([^<]*)<\/p>/.exec(html || '');
+  return match
+    ? match[1].replace(/&amp;/g, '&').replace(/&#39;/g, "'").replace(/&apos;/g, "'").replace(/&quot;/g, '"').replace(/&lt;/g, '<').replace(/&gt;/g, '>').trim()
+    : '';
+}
+
+// A short text that describes a stat block by its numbers (AC, HP, the six ability scores, CR) and the names of
+// its traits and actions. Two stat blocks with the same fingerprint are the same creature, whatever their
+// source is called. The first function reads an Improved Initiative stat block, the second one a stat block
+// of this site; both produce the same text for the same creature.
+function powerNameKey(name) {
+  return String(name == null ? '' : name).replace(/\([^)]*\)/g, ' ').replace(/[.:]+\s*$/, '').toLowerCase().replace(/[^a-z0-9]/g, '');
+}
+
+function crKeyOf(text) {
+  const match = /^\s*(\d+\/\d+|\d+(?:\.\d+)?)/.exec(String(text == null ? '' : text));
+  return match ? match[1] : '';
+}
+
+function fingerprintOfImportedStatBlock(sb) {
+  const abilities = sb.Abilities && typeof sb.Abilities === 'object' ? sb.Abilities : {};
+  const names = [];
+  ['Traits', 'Actions', 'BonusActions', 'Reactions', 'LegendaryActions', 'MythicActions'].forEach((list) => {
+    (Array.isArray(sb[list]) ? sb[list] : []).forEach((p) => {
+      if (p && p.Name) names.push(powerNameKey(p.Name));
+    });
+  });
+  return [
+    toNumber(sb.AC && sb.AC.Value, 10),
+    toNumber(sb.HP && sb.HP.Value, 1),
+    ['Str', 'Dex', 'Con', 'Int', 'Wis', 'Cha'].map((k) => toNumber(abilities[k], 10)).join(','),
+    crKeyOf(sb.Challenge),
+    names.filter(Boolean).sort().join(',')
+  ].join('|');
+}
+
+function fingerprintOfSiteStatBlockHtml(html) {
+  const text = String(html || '');
+  const ac = /<strong>AC<\/strong>\s*(\d+)/.exec(text);
+  const hp = /<strong>HP<\/strong>\s*([\d,]+)/.exec(text);
+  const cr = /<strong>CR<\/strong>\s*([^\s<(]+)/.exec(text);
+  const scores = [];
+  const table = /<table[^>]*stat-abilities[^>]*>[\s\S]*?<\/table>/.exec(text);
+  if (table) {
+    const cells = {};
+    const re = /<th>(Str|Dex|Con|Int|Wis|Cha)<\/th><td>(-?\d+)<\/td>/g;
+    let m;
+    while ((m = re.exec(table[0])) !== null) cells[m[1]] = m[2];
+    ['Str', 'Dex', 'Con', 'Int', 'Wis', 'Cha'].forEach((k) => scores.push(cells[k] === undefined ? '10' : cells[k]));
+  }
+  const names = [];
+  const nameRe = /<p><strong><em>([\s\S]*?)<\/em><\/strong>/g;
+  let n;
+  while ((n = nameRe.exec(text)) !== null) names.push(powerNameKey(n[1].replace(/&amp;/g, '&').replace(/&#39;/g, "'")));
+  return [
+    ac ? ac[1] : '10',
+    hp ? hp[1].replace(/,/g, '') : '1',
+    scores.join(','),
+    cr ? crKeyOf(cr[1]) : '',
+    names.filter(Boolean).sort().join(',')
+  ].join('|');
+}
+
+// A stat block of the site that has the same name as this one and is identical to it in everything above,
+// although its source may be written differently ("5e Core Rules" or "5e 2014 Rules"), or null.
+function findEquivalentSiteMonsterId(sb) {
+  const ids = getSiteNameIndex().monstersByName.get(normalizeNameKey(sb.Name)) || [];
+  if (ids.length === 0) return null;
+  const wanted = fingerprintOfImportedStatBlock(sb);
+  for (let i = 0; i < ids.length; i++) {
+    if (fingerprintOfSiteStatBlockHtml(lazyEntryHtml.get(ids[i])) === wanted) return ids[i];
+  }
+  return null;
+}
+
+// The id of the stat block on the site with this name AND this source, or null.
+function findSiteMonsterId(name, source) {
+  return getSiteNameIndex().monstersBySource.get(normalizeNameKey(name) + '|' + normalizeSourceKey(source)) || null;
+}
+
+function getSiteNameIndex() {
+  if (siteNameIndex) return siteNameIndex;
+  const monsters = new Map();          // normalised title -> id
+  const monstersBySource = new Map();  // normalised name + "|" + normalised source -> id
+  const monstersByName = new Map();    // normalised name -> [ids] (every source)
+  const spells = new Map();
+  const walk = (entries, fn) => {
+    (entries || []).forEach((entry) => {
+      fn(entry);
+      if (entry.children) walk(entry.children, fn);
+    });
+  };
+  if (typeof MONSTERS_DATA !== 'undefined') {
+    walk(MONSTERS_DATA.entries, (entry) => {
+      if (entry.id && entry.id.indexOf('monster-') === 0) {
+        const key = normalizeNameKey(entry.title);
+        if (key && !monsters.has(key)) monsters.set(key, entry.id);
+        // A title may carry its source in brackets ("Aboleth (Monstrous Menagerie)"): the name without it counts too.
+        const source = sourceOfStatBlockHtml(entry.html);
+        const sourceKey = normalizeSourceKey(source);
+        const titleMatch = /^(.*?)\s*\((.+)\)$/.exec(String(entry.title));
+        const names = [key];
+        if (titleMatch && source && normalizeSourceKey(titleMatch[2]) === sourceKey) names.push(normalizeNameKey(titleMatch[1]));
+        names.forEach((n) => {
+          if (!n) return;
+          if (!monstersBySource.has(n + '|' + sourceKey)) monstersBySource.set(n + '|' + sourceKey, entry.id);
+          if (!monstersByName.has(n)) monstersByName.set(n, []);
+          if (monstersByName.get(n).indexOf(entry.id) === -1) monstersByName.get(n).push(entry.id);
+        });
+      }
+    });
+  }
+  if (typeof SPELLS_DATA !== 'undefined') {
+    walk(SPELLS_DATA.entries, (entry) => {
+      if (entry.id && entry.id.indexOf('spell-') === 0 && entry.id.indexOf('spell-school-') !== 0) {
+        const key = normalizeNameKey(entry.title);
+        if (key && !spells.has(key)) spells.set(key, entry.id);
+      }
+    });
+  }
+  siteNameIndex = { monsters: monsters, monstersBySource: monstersBySource, monstersByName: monstersByName, spells: spells };
+  return siteNameIndex;
+}
+
+// ---- IMPORTED LIBRARY: browser storage (IndexedDB, because a big library does not fit in localStorage) ----
+
+function openImportedDb() {
+  if (importedDbPromise) return importedDbPromise;
+  importedDbPromise = new Promise((resolve, reject) => {
+    let request;
+    try {
+      if (typeof indexedDB === 'undefined') throw new Error('this browser does not provide IndexedDB storage');
+      request = indexedDB.open(IMPORT_DB_NAME, 1);
+    } catch (err) {
+      reject(err);
+      return;
+    }
+    request.onupgradeneeded = () => {
+      const db = request.result;
+      if (!db.objectStoreNames.contains(IMPORT_DB_STORE)) db.createObjectStore(IMPORT_DB_STORE, { keyPath: 'key' });
+    };
+    request.onsuccess = () => resolve(request.result);
+    request.onerror = () => reject(request.error || new Error('the browser refused to open its storage'));
+    request.onblocked = () => reject(new Error('the storage is blocked by another open tab of this page; close the other tabs and try again'));
+  });
+  importedDbPromise.catch(() => {
+    importedDbPromise = null;
+  });
+  return importedDbPromise;
+}
+
+function idbReadAll() {
+  return openImportedDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(IMPORT_DB_STORE, 'readonly');
+        const request = tx.objectStore(IMPORT_DB_STORE).getAll();
+        request.onsuccess = () => resolve(request.result || []);
+        request.onerror = () => reject(request.error || new Error('the stored library could not be read'));
+        tx.onabort = () => reject(tx.error || new Error('the stored library could not be read'));
+      })
+  );
+}
+
+// ops: { clear: true/false, deletes: [key, ...], puts: [{ key, value }, ...] } - all in ONE transaction,
+// so either everything is stored or nothing is.
+function idbWrite(ops) {
+  return openImportedDb().then(
+    (db) =>
+      new Promise((resolve, reject) => {
+        const tx = db.transaction(IMPORT_DB_STORE, 'readwrite');
+        const store = tx.objectStore(IMPORT_DB_STORE);
+        try {
+          if (ops.clear) store.clear();
+          (ops.deletes || []).forEach((key) => store.delete(key));
+          (ops.puts || []).forEach((row) => store.put(row));
+        } catch (err) {
+          try {
+            tx.abort();
+          } catch (ignore) {
+            /* already aborted */
+          }
+          reject(err);
+          return;
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error || new Error('the browser could not save the data'));
+        tx.onabort = () => reject(tx.error || new Error('the browser cancelled the save (its storage may be full)'));
+      })
+  );
+}
+
+async function loadImportedLibrary() {
+  try {
+    const rows = await idbReadAll();
+    const creatures = new Map();
+    const spells = new Map();
+    rows.forEach((row) => {
+      if (!row || typeof row.key !== 'string' || !row.value || typeof row.value !== 'object') return;
+      if (row.key.indexOf('Creatures.') === 0) creatures.set(row.key.slice('Creatures.'.length), row.value);
+      else if (row.key.indexOf('Spells.') === 0) spells.set(row.key.slice('Spells.'.length), row.value);
+    });
+    importedCreatures = creatures;
+    importedSpells = spells;
+  } catch (err) {
+    console.warn('Could not load the imported library:', err);
+    if (!importedLoadWarningShown) {
+      importedLoadWarningShown = true;
+      showToast('The imported stat blocks and spells could not be loaded: ' + (err && err.message ? err.message : err), 6000);
+    }
+  }
+  renderImportedLibrary();
+  combatStatBlockKey = '';
+  renderCombatStatBlocks();
+}
+
+// ---- IMPORTED LIBRARY: Improved Initiative stat block -> this site's stat block layout ----
+
+const CR_TABLE = {
+  '0': ['10', 2], '1/8': ['25', 2], '1/4': ['50', 2], '1/2': ['100', 2], '1': ['200', 2], '2': ['450', 2], '3': ['700', 2], '4': ['1,100', 2],
+  '5': ['1,800', 3], '6': ['2,300', 3], '7': ['2,900', 3], '8': ['3,900', 3],
+  '9': ['5,000', 4], '10': ['5,900', 4], '11': ['7,200', 4], '12': ['8,400', 4],
+  '13': ['10,000', 5], '14': ['11,500', 5], '15': ['13,000', 5], '16': ['15,000', 5],
+  '17': ['18,000', 6], '18': ['20,000', 6], '19': ['22,000', 6], '20': ['25,000', 6],
+  '21': ['33,000', 7], '22': ['41,000', 7], '23': ['50,000', 7], '24': ['62,000', 7],
+  '25': ['75,000', 8], '26': ['90,000', 8], '27': ['105,000', 8], '28': ['120,000', 8],
+  '29': ['135,000', 9], '30': ['155,000', 9]
+};
+
+// One ability / trait / action: the name (with its usage note in brackets, like the rest of the site), then
+// the text. A second line of text becomes its own paragraph.
+function importedPowerHtml(power) {
+  const name = String(power.Name == null ? '' : power.Name).trim().replace(/[.:]+$/, '');
+  const usage = String(power.Usage == null ? '' : power.Usage).trim();
+  const heading = escapeHtml(name + (usage ? ' (' + usage + ')' : ''));
+  const lines = String(power.Content == null ? '' : power.Content)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (lines.length === 0) return '<p><strong><em>' + heading + '.</em></strong></p>';
+  let html = '<p><strong><em>' + heading + '.</em></strong> ' + escapeHtml(lines[0]) + '</p>';
+  for (let i = 1; i < lines.length; i++) html += '<p>' + escapeHtml(lines[i]) + '</p>';
+  return html;
+}
+
+function statBlockToHtml(raw) {
+  const sb = raw && typeof raw === 'object' ? raw : {};
+  const str = (v) => (v == null ? '' : String(v));
+  const arr = (v) => (Array.isArray(v) ? v : []);
+  const abilities = sb.Abilities && typeof sb.Abilities === 'object' ? sb.Abilities : {};
+  const score = (key) => toNumber(abilities[key], 10);
+  const modOf = (s) => Math.floor((s - 10) / 2);
+
+  // Saving throws come as { Name: "Wis" or "Wisdom", Modifier: 7 }.
+  const saves = {};
+  arr(sb.Saves).forEach((s) => {
+    if (s && s.Name != null) saves[String(s.Name).trim().slice(0, 3).toLowerCase()] = toNumber(s.Modifier, 0);
+  });
+
+  // Improved Initiative adds the stat block's Initiative Modifier on top of the Dexterity modifier.
+  const initiative = modOf(score('Dex')) + toNumber(sb.InitiativeModifier, 0);
+
+  const html = [];
+  const type = str(sb.Type).trim();
+  if (type) html.push('<p><em>' + escapeHtml(titleCaseWords(type)) + '</em></p>');
+
+  const acValue = toNumber(sb.AC && sb.AC.Value, 10);
+  const acNotes = str(sb.AC && sb.AC.Notes).trim();
+  html.push(
+    '<p><strong>AC</strong> ' + acValue + (acNotes ? ' ' + escapeHtml(acNotes) : '') +
+      ' &nbsp; <strong>Initiative</strong> ' + signedNumber(initiative) + ' (' + (10 + initiative) + ')</p>'
+  );
+
+  const hpValue = toNumber(sb.HP && sb.HP.Value, 1);
+  const hpNotes = str(sb.HP && sb.HP.Notes).trim();
+  html.push('<p><strong>HP</strong> ' + hpValue + (hpNotes ? ' ' + escapeHtml(hpNotes) : '') + '</p>');
+
+  const speed = arr(sb.Speed).map(ucFirst).filter(Boolean);
+  if (speed.length) html.push('<p><strong>Speed</strong> ' + escapeHtml(speed.join(', ')) + '</p>');
+
+  const cell = (key) => {
+    const s = score(key);
+    const m = modOf(s);
+    const saveKey = key.toLowerCase();
+    const sv = Object.prototype.hasOwnProperty.call(saves, saveKey) ? saves[saveKey] : m;
+    return '<th>' + key + '</th><td>' + s + '</td><td>' + signedNumber(m) + '</td><td>' + signedNumber(sv) + '</td>';
+  };
+  html.push(
+    '<table class="humanoid-grid stat-abilities"><thead><tr><th></th><th></th><th>Mod</th><th>Save</th><th></th><th></th><th>Mod</th><th>Save</th><th></th><th></th><th>Mod</th><th>Save</th></tr></thead><tbody><tr>' +
+      ['Str', 'Dex', 'Con'].map(cell).join('') + '</tr><tr>' + ['Int', 'Wis', 'Cha'].map(cell).join('') + '</tr></tbody></table>'
+  );
+
+  const skills = arr(sb.Skills).filter((s) => s && s.Name != null);
+  if (skills.length) {
+    html.push(
+      '<p><strong>Skills</strong> ' +
+        escapeHtml(skills.map((s) => titleCaseWords(s.Name) + ' ' + signedNumber(toNumber(s.Modifier, 0))).join(', ')) + '</p>'
+    );
+  }
+
+  const listLine = (label, values) => {
+    const items = arr(values).map(ucFirst).filter(Boolean);
+    if (items.length) html.push('<p><strong>' + label + '</strong> ' + escapeHtml(items.join(', ')) + '</p>');
+  };
+  listLine('Vulnerabilities', sb.DamageVulnerabilities);
+  listLine('Resistances', sb.DamageResistances);
+  const damageImmunities = arr(sb.DamageImmunities).map(ucFirst).filter(Boolean);
+  const conditionImmunities = arr(sb.ConditionImmunities).map(ucFirst).filter(Boolean);
+  if (damageImmunities.length || conditionImmunities.length) {
+    const parts = [];
+    if (damageImmunities.length) parts.push(damageImmunities.join(', '));
+    if (conditionImmunities.length) parts.push(conditionImmunities.join(', '));
+    html.push('<p><strong>Immunities</strong> ' + escapeHtml(parts.join('; ')) + '</p>');
+  }
+
+  const senses = arr(sb.Senses).map(ucFirst).filter(Boolean);
+  if (!senses.some((s) => /passive/i.test(s))) {
+    const perception = skills.find((s) => /^perception$/i.test(String(s.Name).trim()));
+    const bonus = perception ? toNumber(perception.Modifier, 0) : modOf(score('Wis'));
+    senses.push('Passive Perception ' + (10 + bonus));
+  }
+  html.push('<p><strong>Senses</strong> ' + escapeHtml(senses.join('; ')) + '</p>');
+
+  const languages = arr(sb.Languages).map(ucFirst).filter(Boolean);
+  if (languages.length) html.push('<p><strong>Languages</strong> ' + escapeHtml(languages.join(', ')) + '</p>');
+
+  const crRaw = str(sb.Challenge).trim();
+  if (crRaw) {
+    const crMatch = /^(\d+\/\d+|\d+(?:\.\d+)?)/.exec(crRaw);
+    const crKey = crMatch ? crMatch[1] : '';
+    const row = CR_TABLE[crKey];
+    html.push('<p><strong>CR</strong> ' + escapeHtml(crKey || crRaw) + (row ? ' (XP ' + row[0] + '; PB +' + row[1] + ')' : '') + '</p>');
+  }
+
+  arr(sb.CustomFields).forEach((field) => {
+    if (field && field.Name != null) {
+      html.push('<p><strong>' + escapeHtml(str(field.Name)) + '</strong> ' + escapeHtml(str(field.Content)) + '</p>');
+    }
+  });
+
+  const section = (title, list) => {
+    const items = arr(list).filter((p) => p && typeof p === 'object');
+    if (items.length === 0) return;
+    html.push('<h4>' + title + '</h4>');
+    items.forEach((p) => html.push(importedPowerHtml(p)));
+  };
+  section('Traits', sb.Traits);
+  section('Actions', sb.Actions);
+  section('Bonus Actions', sb.BonusActions);
+  section('Reactions', sb.Reactions);
+  section('Legendary Actions', sb.LegendaryActions);
+  section('Mythic Actions', sb.MythicActions);
+
+  const description = str(sb.Description)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean);
+  if (description.length) {
+    html.push('<h4>Description</h4>');
+    description.forEach((line) => html.push('<p>' + escapeHtml(line) + '</p>'));
+  }
+
+  const source = str(sb.Source).trim();
+  if (source) html.push('<p class="stat-source"><strong>Source</strong> ' + escapeHtml(source) + '</p>');
+
+  return '<div class="stat-block">' + html.join('') + '</div>';
+}
+
+const SPELL_CLASS_IDS = {
+  artificer: 'class-2024-artificer', barbarian: 'class-2024-barbarian', bard: 'class-2024-bard', cleric: 'class-2024-cleric',
+  druid: 'class-2024-druid', fighter: 'class-2024-fighter', monk: 'class-2024-monk', paladin: 'class-2024-paladin',
+  ranger: 'class-2024-ranger', rogue: 'class-2024-rogue', sorcerer: 'class-2024-sorcerer', warlock: 'class-2024-warlock',
+  wizard: 'class-2024-wizard'
+};
+
+function spellToHtml(raw) {
+  const sp = raw && typeof raw === 'object' ? raw : {};
+  const str = (v) => (v == null ? '' : String(v).trim());
+  const level = toNumber(sp.Level, 0);
+  const school = ucFirst(str(sp.School));
+  const levelLine = level === 0 ? (school ? school + ' Cantrip' : 'Cantrip') : 'Level ' + level + (school ? ' ' + school : '');
+
+  let casting = str(sp.CastingTime);
+  if (sp.Ritual && !/ritual/i.test(casting)) casting = (casting ? casting + ' or ' : '') + 'Ritual';
+
+  let header = '<p><strong>' + escapeHtml(levelLine) + '</strong>';
+  const fields = [
+    ['Casting Time:', casting],
+    ['Components:', str(sp.Components)],
+    ['Range:', str(sp.Range)],
+    ['Duration:', str(sp.Duration)]
+  ];
+  fields.forEach((field) => {
+    if (field[1]) header += '<br/>\n<strong>' + field[0] + '</strong> ' + escapeHtml(field[1]);
+  });
+  header += '</p>';
+
+  const parts = [header];
+  str(sp.Description)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter(Boolean)
+    .forEach((line) => {
+      const higher = /^(At Higher Levels?\.?)\s*(.*)$/i.exec(line);
+      if (higher) parts.push('<p><strong>' + escapeHtml(higher[1]) + '</strong> ' + escapeHtml(higher[2]) + '</p>');
+      else parts.push('<p>' + escapeHtml(line) + '</p>');
+    });
+
+  const classes = (Array.isArray(sp.Classes) ? sp.Classes : []).map((c) => String(c).trim()).filter(Boolean);
+  if (classes.length) {
+    const links = classes.map((c) => {
+      const id = SPELL_CLASS_IDS[c.toLowerCase()];
+      return id ? '<a href="#" class="gloss-ref" data-ref="' + id + '">' + escapeHtml(c) + '</a>' : escapeHtml(c);
+    });
+    parts.push('<p><strong>Known by:</strong> ' + links.join(', ') + '</p>');
+  }
+
+  const source = str(sp.Source);
+  if (source) parts.push('<p><strong>Source:</strong> ' + escapeHtml(source) + '</p>');
+  return parts.join('');
+}
+
+// ---- IMPORTED LIBRARY: the two "Imported" dropdowns ----
+
+function importedMonsterDomId(rawId) {
+  return 'monster-imported-' + slugifyForId(rawId) + '-' + shortHash(String(rawId));
+}
+
+function importedSpellDomId(rawId) {
+  return 'spell-imported-' + slugifyForId(rawId) + '-' + shortHash(String(rawId));
+}
+
+function sortedImportedEntries(map) {
+  const rows = Array.from(map.entries()).map((pair) => ({ rawId: pair[0], item: pair[1] }));
+  rows.sort((a, b) => {
+    const an = String((a.item && a.item.Name) || a.rawId).toLowerCase();
+    const bn = String((b.item && b.item.Name) || b.rawId).toLowerCase();
+    return an < bn ? -1 : an > bn ? 1 : a.rawId < b.rawId ? -1 : 1;
+  });
+  return rows;
+}
+
+// A title nobody else uses: "Name", or "Name (Source)", or "Name (2)".
+function uniqueImportedTitle(name, source, used, siteKeys) {
+  const taken = (title) => used.has(normalizeNameKey(title)) || siteKeys.has(normalizeNameKey(title));
+  let title = name;
+  if (taken(title)) {
+    const withSource = source ? name + ' (' + source + ')' : '';
+    if (withSource && !taken(withSource)) title = withSource;
+    else {
+      let n = 2;
+      while (taken(name + ' (' + n + ')')) n += 1;
+      title = name + ' (' + n + ')';
+    }
+  }
+  used.add(normalizeNameKey(title));
+  return title;
+}
+
+function captureOpenIds(el) {
+  const open = new Set();
+  if (!el) return open;
+  if (el.tagName === 'DETAILS' && el.open) open.add(el.id);
+  el.querySelectorAll('details[open]').forEach((d) => open.add(d.id));
+  return open;
+}
+
+function renderImportedSection(containerId, parentId, entry) {
+  const container = document.getElementById(containerId);
+  const list = container ? container.querySelector(':scope > .condition-list') : null;
+  if (!list) return;
+  const existing = document.getElementById(parentId);
+  const wasOpen = captureOpenIds(existing);
+
+  const wrapper = document.createElement('div');
+  wrapper.innerHTML = renderDataEntryHtml(entry);
+  const fresh = wrapper.firstElementChild;
+  if (existing) existing.replaceWith(fresh);
+  else list.insertBefore(fresh, list.firstChild);
+
+  [fresh].concat(Array.from(fresh.querySelectorAll('details'))).forEach((d) => {
+    if (!d.dataset.lazy) addSearchBarTo(d);
+  });
+  wasOpen.forEach((id) => {
+    const d = document.getElementById(id);
+    if (d && d.tagName === 'DETAILS') {
+      d.open = true;
+      if (d.dataset.lazy === '1') fillLazyEntry(d, true);
+    }
+  });
+}
+
+function renderImportedLibrary() {
+  const site = getSiteNameIndex();
+
+  // Forget everything that was derived from the previous contents.
+  importedDomIdToRawId.forEach((rawId, domId) => {
+    lazyEntryHtml.delete(domId);
+    lazyEntryText.delete(domId);
+    counterGroupCache.delete(domId);
+  });
+  importedDomIdToRawId.clear();
+
+  // Stat blocks
+  const usedMonsterTitles = new Set();
+  const siteMonsterKeys = new Set(site.monsters.keys());
+  const siteSpellKeys = new Set(site.spells.keys());
+  const monsterChildren = sortedImportedEntries(importedCreatures).map((row) => {
+    const sb = row.item || {};
+    const name = String(sb.Name || row.rawId);
+    const domId = importedMonsterDomId(row.rawId);
+    importedDomIdToRawId.set(domId, row.rawId);
+    return {
+      id: domId,
+      title: escapeHtml(uniqueImportedTitle(name, String(sb.Source || '').trim(), usedMonsterTitles, siteMonsterKeys)),
+      html: statBlockToHtml(sb),
+      lazy: true,
+      combatName: name
+    };
+  });
+  renderImportedSection(
+    'monstersContainer',
+    IMPORTED_MONSTERS_ID,
+    buildImportedParentEntry(IMPORTED_MONSTERS_ID, 'monsters', 'stat blocks', monsterChildren)
+  );
+
+  // Spells
+  const usedSpellTitles = new Set();
+  const spellChildren = sortedImportedEntries(importedSpells).map((row) => {
+    const sp = row.item || {};
+    const name = String(sp.Name || row.rawId);
+    const domId = importedSpellDomId(row.rawId);
+    importedDomIdToRawId.set(domId, row.rawId);
+    return {
+      id: domId,
+      title: escapeHtml(uniqueImportedTitle(name, String(sp.Source || '').trim(), usedSpellTitles, siteSpellKeys)),
+      html:
+        spellToHtml(sp) +
+        '<div class="imported-actions"><button type="button" class="btn-danger" data-imported-action="delete-spell" data-imported-id="' +
+        escapeHtml(row.rawId) + '">Delete this imported spell</button></div>'
+    };
+  });
+  renderImportedSection(
+    'spellsContainer',
+    IMPORTED_SPELLS_ID,
+    buildImportedParentEntry(IMPORTED_SPELLS_ID, 'spells', 'spells', spellChildren)
+  );
+
+  // Anything that was worked out from spell or stat block names has to be worked out again.
+  statRefIndex = null;
+  counterSpellIndex = null;
+  counterGroupCache.clear();
+}
+
+function buildImportedParentEntry(id, kind, noun, children) {
+  const count = children.length;
+  const html =
+    count === 0
+      ? '<p class="saved-empty">Nothing imported yet. Use the Import button at the top of the page.</p>'
+      : '<div class="imported-actions"><button type="button" class="btn-danger" data-imported-action="delete-all-' + kind +
+        '">Delete all imported ' + noun + '</button></div>';
+  return {
+    id: id,
+    title: 'Imported' + (count > 0 ? ' <span class="saved-encounter-count">(' + count + ')</span>' : ''),
+    html: html,
+    children: children
+  };
+}
+
+async function deleteImportedItems(kind, rawId) {
+  const isMonster = kind === 'monster' || kind === 'monsters';
+  const map = isMonster ? importedCreatures : importedSpells;
+  const prefix = isMonster ? 'Creatures.' : 'Spells.';
+  const ids = rawId === null ? Array.from(map.keys()) : [rawId];
+  if (ids.length === 0) return;
+
+  const noun = isMonster ? 'stat block' : 'spell';
+  const question =
+    rawId === null
+      ? 'Delete all ' + ids.length + ' imported ' + noun + (ids.length === 1 ? '' : 's') + '?'
+      : 'Delete the imported ' + noun + ' "' + String((map.get(rawId) && map.get(rawId).Name) || rawId) + '"?';
+  const confirmed = await confirmAction(question, 'Delete');
+  if (!confirmed) return;
+
+  try {
+    await idbWrite({ deletes: ids.map((id) => prefix + id) });
+  } catch (err) {
+    showToast('Could not delete: ' + (err && err.message ? err.message : err), 6000);
+    return;
+  }
+  ids.forEach((id) => map.delete(id));
+  renderImportedLibrary();
+  combatStatBlockKey = '';
+  renderCombatStatBlocks();
+  showToast(ids.length === 1 ? 'Deleted' : 'Deleted ' + ids.length + ' imported ' + noun + 's');
+}
+
+// ---- READING FILES ----
+
+class ImportProblem extends Error {
+  constructor(message, details) {
+    super(message);
+    this.details = details || [];
+  }
+}
+
+function readFileAsText(file) {
+  return new Promise((resolve, reject) => {
+    if (typeof file.text === 'function') {
+      file.text().then(resolve, reject);
+      return;
+    }
+    const reader = new FileReader();
+    reader.onload = () => resolve(String(reader.result));
+    reader.onerror = () => reject(reader.error || new Error('The file could not be read.'));
+    reader.readAsText(file);
+  });
+}
+
+function parseJsonText(text) {
+  try {
+    return JSON.parse(text);
+  } catch (err) {
+    const message = err && err.message ? err.message : String(err);
+    const details = ['The text could not be parsed as JSON.', 'Message from the browser: ' + message];
+    let index = -1;
+    const posMatch = /position\s+(\d+)/i.exec(message);
+    const lineMatch = /line\s+(\d+)\s+column\s+(\d+)/i.exec(message);
+    if (posMatch) {
+      index = parseInt(posMatch[1], 10);
+      const before = text.slice(0, index);
+      details.push('Location: line ' + before.split('\n').length + ', column ' + (index - before.lastIndexOf('\n')) + '.');
+    } else if (lineMatch) {
+      details.push('Location: line ' + lineMatch[1] + ', column ' + lineMatch[2] + '.');
+      const lines = text.split('\n');
+      index = lines.slice(0, parseInt(lineMatch[1], 10) - 1).reduce((sum, l) => sum + l.length + 1, 0) + parseInt(lineMatch[2], 10) - 1;
+    }
+    if (index >= 0) {
+      details.push('Text around that spot: ' + text.slice(Math.max(0, index - 40), index + 40).replace(/\s+/g, ' '));
+    }
+    if (/^\s*</.test(text)) details.push('The file starts with "<", so it may be an XML or HTML file saved with a .json name.');
+    else if (/^\s*[A-Za-z]/.test(text) && !/^\s*(true|false|null)/.test(text)) {
+      details.push('The file starts with plain text, so it may not be a JSON file at all.');
+    }
+    throw new ImportProblem('This file is not valid JSON.', details);
+  }
+}
+
+function newPayload(fileName) {
+  return { file: fileName, creatures: [], spells: [], characters: [], encounters: [], backup: null, skipped: [], ignoredKeys: 0 };
+}
+
+function looksLikeStatBlock(o) {
+  return !!o && typeof o === 'object' && !Array.isArray(o) && (typeof o.Abilities === 'object' || typeof o.HP === 'object' || typeof o.AC === 'object');
+}
+
+function looksLikeSpell(o) {
+  return !!o && typeof o === 'object' && !Array.isArray(o) && o.Abilities === undefined && o.Level !== undefined && (o.School !== undefined || o.CastingTime !== undefined);
+}
+
+function addCreatureToPayload(payload, id, sb, origin) {
+  const name = String(sb.Name == null || sb.Name === '' ? id : sb.Name);
+  if (sb.Player) {
+    payload.characters.push({ name: name, statBlock: sb, currentHp: null, origin: origin });
+    return;
+  }
+  payload.creatures.push({ id: String(id), sb: Object.assign({}, sb, { Name: name }), origin: origin });
+}
+
+function parseImportFile(fileName, rawText) {
+  const text = rawText.replace(/^\uFEFF/, '').trim();
+  if (!text) throw new ImportProblem('The file is empty.', ['The file contains no text at all.']);
+  if (/\.xml$/i.test(fileName) || text.charAt(0) === '<') return parseXmlImport(text, fileName);
+  return interpretJson(parseJsonText(text), fileName);
+}
+
+const II_ITEM_KEY = /^(?:ImprovedInitiative\.)?(Creatures|Spells|SavedEncounters|PersistentCharacters)\.(.+)$/;
+
+function interpretJson(data, fileName) {
+  const out = newPayload(fileName);
+
+  if (Array.isArray(data)) {
+    data.forEach((item, index) => {
+      if (looksLikeStatBlock(item)) addCreatureToPayload(out, item.Id || makeIIId(item.Name || 'Creature ' + (index + 1)), item, 'item ' + (index + 1));
+      else if (looksLikeSpell(item)) out.spells.push({ id: String(item.Id || makeIIId(item.Name)), sp: item, origin: 'item ' + (index + 1) });
+      else out.skipped.push('Item ' + (index + 1) + ' of the list is not a stat block or a spell, so it was left out.');
+    });
+    if (out.creatures.length + out.spells.length + out.characters.length === 0) {
+      throw new ImportProblem('This list does not contain any stat blocks or spells.', [
+        'The file is a JSON list with ' + data.length + ' item(s), but none of them looks like an Improved Initiative stat block (a stat block needs an "Abilities", "HP" or "AC" part) or spell.'
+      ].concat(out.skipped.slice(0, REPORT_DETAIL_LIMIT)));
+    }
+    return out;
+  }
+
+  if (!data || typeof data !== 'object') {
+    throw new ImportProblem('This JSON file does not contain anything that can be imported.', [
+      'The file holds a single ' + (data === null ? 'null' : typeof data) + ' value, not an object or a list.'
+    ]);
+  }
+
+  if (Object.prototype.hasOwnProperty.call(data, BACKUP_MARKER_KEY)) {
+    out.backup = data;
+    return out;
+  }
+
+  Object.keys(data).forEach((key) => {
+    const match = II_ITEM_KEY.exec(key);
+    if (match) {
+      const list = match[1];
+      let rest = match[2];
+      // Some files have the list name twice ("Creatures.Creatures.abc123"); Improved Initiative uses the last part.
+      while (rest.indexOf(list + '.') === 0) rest = rest.slice(list.length + 1);
+      let value = data[key];
+      if (typeof value === 'string') {
+        try {
+          value = JSON.parse(value);
+        } catch (err) {
+          out.skipped.push(key + ': the stored text is not valid JSON (' + (err && err.message ? err.message : err) + ').');
+          return;
+        }
+      }
+      if (!value || typeof value !== 'object' || Array.isArray(value)) {
+        out.skipped.push(key + ': this entry is not an object.');
+        return;
+      }
+      const id = rest || String(value.Id || '');
+      if (!id) {
+        out.skipped.push(key + ': this entry has no id.');
+        return;
+      }
+      if (list === 'Creatures') {
+        addCreatureToPayload(out, id, value, key);
+      } else if (list === 'Spells') {
+        out.spells.push({ id: id, sp: Object.assign({}, value, { Name: value.Name == null || value.Name === '' ? id : value.Name }), origin: key });
+      } else if (list === 'PersistentCharacters') {
+        const sb = value.StatBlock || value.Statblock;
+        if (!sb || typeof sb !== 'object') out.skipped.push(key + ': this character has no stat block.');
+        else out.characters.push({ name: String(value.Name || sb.Name || id), statBlock: sb, currentHp: value.CurrentHP, origin: key });
+      } else {
+        const combatants = Array.isArray(value.Combatants) ? value.Combatants : Array.isArray(value.Creatures) ? value.Creatures : null;
+        if (!combatants) out.skipped.push(key + ': this saved encounter has no combatants.');
+        else out.encounters.push({ name: String(value.Name || id), path: String(value.Path || ''), combatants: combatants, origin: key, kind: 'saved' });
+      }
+      return;
+    }
+
+    if (key === 'ImprovedInitiative.AutoSavedEncounters.default' || key === 'AutoSavedEncounters.default') {
+      let state = data[key];
+      if (typeof state === 'string') {
+        try {
+          state = JSON.parse(state);
+        } catch (err) {
+          out.skipped.push(key + ': the autosaved encounter is not valid JSON (' + (err && err.message ? err.message : err) + ').');
+          return;
+        }
+      }
+      const combatants = state && (Array.isArray(state.Combatants) ? state.Combatants : Array.isArray(state.Creatures) ? state.Creatures : null);
+      if (combatants && combatants.length > 0) {
+        out.encounters.push({ name: 'Imported autosave', path: '', combatants: combatants, origin: key, kind: 'autosave' });
+      }
+      return;
+    }
+    out.ignoredKeys += 1;
+  });
+
+  if (out.creatures.length + out.spells.length + out.characters.length + out.encounters.length === 0) {
+    if (looksLikeStatBlock(data)) {
+      addCreatureToPayload(out, data.Id || makeIIId(data.Name || 'Creature'), data, 'the file');
+      return out;
+    }
+    if (looksLikeSpell(data)) {
+      out.spells.push({ id: String(data.Id || makeIIId(data.Name)), sp: data, origin: 'the file' });
+      return out;
+    }
+    const keys = Object.keys(data);
+    throw new ImportProblem('This file does not contain any data this site can import.', [
+      'It is valid JSON with ' + keys.length + ' top-level entr' + (keys.length === 1 ? 'y' : 'ies') + ', but none of them is an Improved Initiative library item (a name like "Creatures.<id>", "Spells.<id>", "SavedEncounters.<id>" or "PersistentCharacters.<id>"), a single stat block, a list of stat blocks, or a DM Screen backup.',
+      'The first entries are: ' + (keys.slice(0, 8).join(', ') || '(none)') + (keys.length > 8 ? ', ...' : '')
+    ]);
+  }
+  return out;
+}
+
+// ---- DnDAppFile XML (a port of Improved Initiative's own XML importer) ----
+
+function parseXmlImport(xmlText, fileName) {
+  const doc = new DOMParser().parseFromString(xmlText, 'application/xml');
+  const errorEl = doc.getElementsByTagName('parsererror')[0];
+  if (errorEl) {
+    const lines = errorEl.textContent.trim().split('\n').map((l) => l.trim()).filter(Boolean);
+    throw new ImportProblem('This file is not valid XML.', [
+      'The XML could not be read.',
+      'Message from the browser: ' + (lines[0] || 'unknown error'),
+      lines[1] ? 'More: ' + lines[1] : ''
+    ].filter(Boolean));
+  }
+
+  const out = newPayload(fileName);
+  const monsters = Array.from(doc.getElementsByTagName('monster'));
+  const spells = Array.from(doc.getElementsByTagName('spell'));
+  if (monsters.length + spells.length === 0) {
+    throw new ImportProblem('No stat blocks or spells were found in this XML file.', [
+      'The file is valid XML, but it has no <monster> or <spell> elements. Improved Initiative reports the same problem as "Could not retrieve any statblocks or spells".',
+      'The file\'s main element is <' + (doc.documentElement ? doc.documentElement.nodeName : '?') + '>.'
+    ]);
+  }
+
+  monsters.forEach((el, index) => {
+    try {
+      const sb = xmlMonsterToStatBlock(el);
+      addCreatureToPayload(out, makeIIId(sb.Name), sb, 'monster ' + (index + 1));
+    } catch (err) {
+      out.skipped.push('Monster ' + (index + 1) + ' of the XML file could not be read: ' + (err && err.message ? err.message : err));
+    }
+  });
+  spells.forEach((el, index) => {
+    try {
+      const sp = xmlSpellToSpell(el);
+      out.spells.push({ id: makeIIId(sp.Name), sp: sp, origin: 'spell ' + (index + 1) });
+    } catch (err) {
+      out.skipped.push('Spell ' + (index + 1) + ' of the XML file could not be read: ' + (err && err.message ? err.message : err));
+    }
+  });
+  return out;
+}
+
+function xmlText(el, selector) {
+  const node = el.querySelector(selector);
+  return node ? node.textContent : '';
+}
+
+function xmlValueAndNotes(raw) {
+  const match = /([\d]+) ?(.*)/.exec(raw || '');
+  if (!match) return { Value: 0, Notes: '' };
+  return { Value: parseInt(match[1], 10), Notes: match[2] };
+}
+
+function xmlCommaList(raw) {
+  return String(raw || '').split(', ').filter((s) => s.length > 0);
+}
+
+function xmlModifiers(raw) {
+  return xmlCommaList(raw).map((entry) => {
+    const parts = entry.split(' ');
+    const modifier = parseInt(parts[parts.length - 1], 10);
+    return { Name: parts.slice(0, -1).join(' '), Modifier: isNaN(modifier) ? 0 : modifier };
+  });
+}
+
+function xmlPowers(el, tag) {
+  return Array.from(el.querySelectorAll(tag)).map((node) => ({
+    Name: xmlText(node, 'name'),
+    Content: Array.from(node.querySelectorAll('text')).map((t) => t.textContent).join('\n'),
+    Usage: ''
+  }));
+}
+
+const XML_SIZES = { T: 'Tiny', S: 'Small', M: 'Medium', L: 'Large', H: 'Huge', G: 'Gargantuan' };
+const XML_SCHOOLS = { A: 'Abjuration', C: 'Conjuration', D: 'Divination', EN: 'Enchantment', EV: 'Evocation', I: 'Illusion', N: 'Necromancy', T: 'Transmutation' };
+
+function xmlMonsterToStatBlock(el) {
+  const name = xmlText(el, 'name');
+  if (!name) throw new Error('it has no <name>.');
+  const typeParts = xmlText(el, 'type').split(',');
+  const size = XML_SIZES[xmlText(el, 'size')] || xmlText(el, 'size');
+  const alignment = xmlText(el, 'alignment');
+  const description = xmlText(el, 'description');
+  const sourceInDescription = /Source: (.*)/.exec(description);
+  const source = sourceInDescription ? sourceInDescription[1].split(',')[0].trim() : typeParts.length > 1 ? typeParts[typeParts.length - 1].trim() : '';
+  const typeText = typeParts.length > 1 ? typeParts.slice(0, -1).join(',') : typeParts[0];
+  return {
+    Id: makeIIId(name),
+    Name: name,
+    Path: '',
+    Source: source,
+    Type: (size ? size + ' ' : '') + typeText.trim() + (alignment ? ', ' + alignment : ''),
+    HP: xmlValueAndNotes(xmlText(el, 'hp')),
+    AC: xmlValueAndNotes(xmlText(el, 'ac')),
+    Challenge: xmlText(el, 'cr'),
+    Speed: xmlCommaList(xmlText(el, 'speed')),
+    Abilities: {
+      Str: toNumber(xmlText(el, 'str'), 10), Dex: toNumber(xmlText(el, 'dex'), 10), Con: toNumber(xmlText(el, 'con'), 10),
+      Int: toNumber(xmlText(el, 'int'), 10), Wis: toNumber(xmlText(el, 'wis'), 10), Cha: toNumber(xmlText(el, 'cha'), 10)
+    },
+    Saves: xmlModifiers(xmlText(el, 'save')),
+    Skills: xmlModifiers(xmlText(el, 'skill')),
+    DamageResistances: xmlCommaList(xmlText(el, 'resist')),
+    DamageImmunities: xmlCommaList(xmlText(el, 'immune')),
+    DamageVulnerabilities: xmlCommaList(xmlText(el, 'vulnerable')),
+    ConditionImmunities: xmlCommaList(xmlText(el, 'conditionImmune')),
+    Senses: xmlCommaList(xmlText(el, 'senses')),
+    Languages: xmlCommaList(xmlText(el, 'languages')),
+    Traits: xmlPowers(el, 'trait'),
+    Actions: xmlPowers(el, 'action'),
+    BonusActions: xmlPowers(el, 'bonus'),
+    Reactions: xmlPowers(el, 'reaction'),
+    LegendaryActions: xmlPowers(el, 'legendary'),
+    MythicActions: xmlPowers(el, 'mythic'),
+    Description: description,
+    Player: ''
+  };
+}
+
+function xmlSpellToSpell(el) {
+  const name = xmlText(el, 'name');
+  if (!name) throw new Error('it has no <name>.');
+  const description = Array.from(el.querySelectorAll('text')).map((t) => t.textContent).join('\n');
+  const sourceInDescription = /Source: (.*)/.exec(description);
+  return {
+    Id: makeIIId(name),
+    Name: name,
+    Path: '',
+    Source: sourceInDescription ? sourceInDescription[1].split(',')[0].trim() : '',
+    Level: toNumber(xmlText(el, 'level'), 0),
+    School: XML_SCHOOLS[xmlText(el, 'school')] || xmlText(el, 'school'),
+    CastingTime: xmlText(el, 'time'),
+    Range: xmlText(el, 'range'),
+    Components: xmlText(el, 'components'),
+    Duration: xmlText(el, 'duration'),
+    Classes: xmlCommaList(xmlText(el, 'classes')),
+    Description: description,
+    Ritual: xmlText(el, 'ritual') === 'YES'
+  };
+}
+
+function problemFromError(fileName, err) {
+  if (err instanceof ImportProblem) return { file: fileName, message: err.message, details: err.details };
+  return {
+    file: fileName,
+    message: 'An unexpected error stopped the import of this file.',
+    details: ['Message from the browser: ' + (err && err.message ? err.message : String(err))]
+  };
+}
+
+// ---- COUNTER NOTES -> CHECKBOXES ----
+// Improved Initiative keeps limited uses as text in a combatant's notes ("Legendary Resistance [2/3]": 2 of 3
+// uses are LEFT). This site keeps them as checkboxes (a ticked box is a USED one). So the number of ticked
+// boxes is max - current. A counter at full (nothing used) needs no ticks. When a line cannot be matched with
+// certainty to exactly one checkbox row, it is NOT guessed: it is reported instead.
+
+function tickedStateForGroup(group, used) {
+  const state = getCounterDefaultState(group);
+  const baseCount = group.count - (group.usedByDefault || 0);
+  const ticks = Math.min(used, baseCount);
+  for (let i = 0; i < baseCount; i++) state[i] = i < ticks;
+  return state;
+}
+
+// The spell rows of the "Innate Spellcasting" trait, grouped like Improved Initiative's "N/day" counters:
+// every N/day list of spells is one run.
+function computeInnateRuns(groups) {
+  const runs = [];
+  let previous = null;
+  groups.forEach((g) => {
+    if (g.kind !== 'spell' || g.section !== 'Traits' || !/^innate spellcasting$/i.test(String(g.owner || '').trim())) return;
+    if (previous && previous.block === g.block && previous.tag === g.tag) runs[runs.length - 1].push(g);
+    else runs.push([g]);
+    previous = g;
+  });
+  return runs;
+}
+
+function convertIINotesToCounters(groups, notes, reactionsSpent) {
+  const counters = {};
+  const unmatched = [];
+  let converted = 0;
+
+  const spent = toNumber(reactionsSpent, 0);
+  if (spent > 0) {
+    const reactionGroup = groups.find((g) => g.key === 'reactions');
+    if (reactionGroup) {
+      const state = getCounterDefaultState(reactionGroup);
+      for (let i = 0; i < Math.min(spent, state.length); i++) state[i] = true;
+      counters[reactionGroup.key] = state;
+      converted += 1;
+    }
+  }
+
+  const text = notes == null ? '' : String(notes);
+  if (text.trim()) {
+    const lines = text.split(/\r?\n/);
+    const bareLine = /^\s*\[\s*\d+\s*\/\s*\d+\s*\]\s*$/;
+    const bareCount = lines.filter((l) => bareLine.test(l)).length;
+    const innateRuns = computeInnateRuns(groups);
+    let bareIndex = 0;
+
+    lines.forEach((rawLine) => {
+      const line = rawLine.trim();
+      const m = /^(.*?)\s*\[\s*(\d+)\s*\/\s*(\d+)\s*\]\s*$/.exec(line);
+      if (!m) return;
+      const label = m[1].trim();
+      const current = parseInt(m[2], 10);
+      const max = parseInt(m[3], 10);
+      const used = Math.max(0, max - current);
+      let position = -1;
+      if (label === '') {
+        position = bareIndex;
+        bareIndex += 1;
+      }
+      if (used === 0) return; // nothing used: the boxes start unticked anyway
+
+      let target = null;
+      let reason = '';
+      if (label === '') {
+        // A bare "[3/3]" is one "N/day" list of the Innate Spellcasting trait, in the order they appear.
+        if (innateRuns.length === bareCount && innateRuns[position]) {
+          const run = innateRuns[position];
+          if (run.length === 1) target = run[0];
+          else reason = 'it covers ' + run.length + ' spells and the notes do not say which one was used';
+        } else {
+          const candidates = groups.filter((g) => g.kind === 'spell' && g.count === max);
+          if (candidates.length === 1) target = candidates[0];
+          else reason = 'the notes do not say which spell it belongs to';
+        }
+      } else if (/^legendary actions$/i.test(label)) {
+        target = groups.find((g) => g.key === 'legendary-actions') || null;
+        if (!target) reason = 'this stat block has no legendary actions';
+      } else {
+        const slot = /^(\d+)(st|nd|rd|th) level$/i.exec(label);
+        if (slot) {
+          target = groups.find((g) => g.kind === 'slots' && g.key === 'slots:' + slot[1] + slot[2].toLowerCase()) || null;
+          if (!target) reason = 'this stat block has no ' + slot[1] + slot[2].toLowerCase() + '-level spell slots';
+        } else {
+          const wanted = counterBaseName(label);
+          const candidates = groups.filter((g) => g.kind !== 'reaction' && g.kind !== 'legendary' && counterBaseName(g.label) === wanted);
+          if (candidates.length === 1) target = candidates[0];
+          else reason = candidates.length > 1 ? 'several abilities on the stat block have that name' : 'no ability with that name on the stat block';
+        }
+      }
+
+      if (target) {
+        counters[target.key] = tickedStateForGroup(target, used);
+        converted += 1;
+      } else {
+        unmatched.push({ line: line, reason: reason });
+      }
+    });
+  }
+  return { counters: converted > 0 ? counters : null, converted: converted, unmatched: unmatched };
+}
+
+// ---- THE IMPORT PLAN ----
+
+function combinePayloads(payloads) {
+  const plan = { creatures: new Map(), spells: new Map(), characters: [], encounters: [], skipped: [], ignoredKeys: 0, files: [] };
+  payloads.forEach((p) => {
+    plan.files.push(p.file);
+    p.creatures.forEach((c) => plan.creatures.set(c.id, c)); // the same id again replaces the earlier one, like Improved Initiative
+    p.spells.forEach((s) => plan.spells.set(s.id, s));
+    p.characters.forEach((c) => plan.characters.push(c));
+    p.encounters.forEach((e) => plan.encounters.push(e));
+    p.skipped.forEach((line) => plan.skipped.push(p.file + ': ' + line));
+    plan.ignoredKeys += p.ignoredKeys;
+  });
+  return plan;
+}
+
+function encounterFinalName(enc) {
+  return enc.path ? enc.path + ' / ' + enc.name : enc.name;
+}
+
+function analyseConflicts(plan) {
+  const site = getSiteNameIndex();
+  const conflicts = { creatures: [], spells: [], encounters: [], any: false };
+  plan.creatures.forEach((c) => {
+    if (findSiteMonsterId(c.sb.Name, c.sb.Source)) conflicts.creatures.push(c.sb.Name);
+  });
+  plan.spells.forEach((s) => {
+    if (site.spells.has(normalizeNameKey(s.sp.Name))) conflicts.spells.push(s.sp.Name);
+  });
+  const existing = new Set(savedEncounters.map((e) => e.name.trim().toLowerCase()));
+  plan.encounters.forEach((enc) => {
+    if (existing.has(encounterFinalName(enc).trim().toLowerCase())) conflicts.encounters.push(encounterFinalName(enc));
+  });
+  conflicts.any = conflicts.creatures.length + conflicts.spells.length + conflicts.encounters.length > 0;
+  return conflicts;
+}
+
+function statBlockContentHash(sb) {
+  const copy = Object.assign({}, sb);
+  delete copy.Id;
+  delete copy.Path;
+  delete copy.Version;
+  delete copy.LastUpdateMs;
+  return shortHash(JSON.stringify(copy));
+}
+
+// A stat block with nothing in it (what Improved Initiative's "Quick Add" makes) is not worth a library entry.
+function isTrivialStatBlock(sb) {
+  const has = (v) => Array.isArray(v) && v.length > 0;
+  if (has(sb.Traits) || has(sb.Actions) || has(sb.BonusActions) || has(sb.Reactions) || has(sb.LegendaryActions) || has(sb.MythicActions) || has(sb.CustomFields)) return false;
+  if (String(sb.Type || '').trim() || String(sb.Description || '').trim()) return false;
+  if (has(sb.Saves) || has(sb.Skills) || has(sb.Senses) || has(sb.Languages)) return false;
+  const abilities = sb.Abilities && typeof sb.Abilities === 'object' ? sb.Abilities : {};
+  return ['Str', 'Dex', 'Con', 'Int', 'Wis', 'Cha'].every((k) => toNumber(abilities[k], 10) === 10);
+}
+
+function newCombatantId() {
+  idCounter += 1;
+  return 'c-' + Date.now() + '-' + idCounter;
+}
+
+async function applyImportPlan(plan, decisions) {
+  const site = getSiteNameIndex();
+  const result = {
+    creaturesAdded: [], creaturesUpdated: [], creaturesSkipped: 0,
+    spellsAdded: [], spellsUpdated: [], spellsSkipped: 0,
+    embeddedAdded: [],
+    encountersAdded: [], encountersSkipped: [], encountersEmpty: [],
+    players: [],
+    countersConverted: 0, countersUnmatched: [],
+    warnings: []
+  };
+
+  const newCreatures = new Map(importedCreatures);
+  const newSpells = new Map(importedSpells);
+  const puts = [];
+  const stamp = Date.now();
+
+  // 1. library stat blocks and spells
+  plan.creatures.forEach((c) => {
+    const conflicts = !!findSiteMonsterId(c.sb.Name, c.sb.Source);
+    if (conflicts && decisions.creatures !== 'add') {
+      result.creaturesSkipped += 1;
+      return;
+    }
+    const record = Object.assign({}, c.sb, { Id: c.id, Name: c.sb.Name, LastUpdateMs: stamp });
+    if (newCreatures.has(c.id)) result.creaturesUpdated.push(c.sb.Name);
+    else result.creaturesAdded.push(c.sb.Name);
+    newCreatures.set(c.id, record);
+    puts.push({ key: 'Creatures.' + c.id, value: record });
+  });
+  plan.spells.forEach((s) => {
+    const conflicts = site.spells.has(normalizeNameKey(s.sp.Name));
+    if (conflicts && decisions.spells !== 'add') {
+      result.spellsSkipped += 1;
+      return;
+    }
+    const record = Object.assign({}, s.sp, { Id: s.id, Name: s.sp.Name, LastUpdateMs: stamp });
+    if (newSpells.has(s.id)) result.spellsUpdated.push(s.sp.Name);
+    else result.spellsAdded.push(s.sp.Name);
+    newSpells.set(s.id, record);
+    puts.push({ key: 'Spells.' + s.id, value: record });
+  });
+
+  // 2. player characters -> remembered AC and max HP
+  const newProfiles = Object.assign({}, playerProfiles);
+  const rememberPlayer = (name, statBlock, overwrite) => {
+    const key = String(name).trim().toLowerCase();
+    if (!key) return;
+    const ac = toNumber(statBlock && statBlock.AC && statBlock.AC.Value, null);
+    const maxHp = toNumber(statBlock && statBlock.HP && statBlock.HP.Value, null);
+    if (ac === null && maxHp === null) return;
+    if (newProfiles[key] && !overwrite) return;
+    const profile = {};
+    if (ac !== null) profile.ac = ac;
+    if (maxHp !== null) profile.maxHp = maxHp;
+    newProfiles[key] = profile;
+    if (result.players.indexOf(name) === -1) result.players.push(name);
+  };
+  plan.characters.forEach((c) => rememberPlayer(c.name, c.statBlock, true));
+
+  // 3. saved encounters (and the autosaved encounter)
+  const hashToId = new Map();
+  newCreatures.forEach((record, id) => hashToId.set(statBlockContentHash(record), id));
+  const groupCache = new Map();
+  const groupsFor = (statBlockId, html) => {
+    if (!groupCache.has(statBlockId)) groupCache.set(statBlockId, computeCounterGroups(html));
+    return groupCache.get(statBlockId);
+  };
+
+  // Which stat block does a combatant use? A site monster of the same name, else an imported one (made from
+  // the copy of the stat block saved inside the encounter), else none.
+  const resolveStatBlock = (sb) => {
+    const name = String(sb.Name || '').trim();
+    // Same name and source, or (a combatant saved in an encounter) the very same creature under another source name.
+    const siteId = findSiteMonsterId(name, sb.Source) || findEquivalentSiteMonsterId(sb);
+    if (siteId) return { id: siteId, html: lazyEntryHtml.get(siteId) || '' };
+    if (isTrivialStatBlock(sb)) return null;
+    const hash = statBlockContentHash(sb);
+    let id = hashToId.get(hash);
+    if (!id) {
+      let candidate = String(sb.Id || makeIIId(name));
+      if (newCreatures.has(candidate)) candidate = candidate + '_' + hash;
+      id = candidate;
+      const record = Object.assign({}, sb, { Id: id, Name: name || id, LastUpdateMs: stamp });
+      newCreatures.set(id, record);
+      hashToId.set(hash, id);
+      puts.push({ key: 'Creatures.' + id, value: record });
+      result.embeddedAdded.push(record.Name);
+    }
+    return { id: importedMonsterDomId(id), html: statBlockToHtml(newCreatures.get(id)) };
+  };
+
+  const existingNames = new Set(savedEncounters.map((e) => e.name.trim().toLowerCase()));
+  const newEncounters = savedEncounters.slice();
+  plan.encounters.forEach((enc) => {
+    let name = encounterFinalName(enc).trim() || 'Imported encounter';
+    const clash = existingNames.has(name.toLowerCase());
+    if (clash && decisions.encounters === 'skip') {
+      result.encountersSkipped.push(name);
+      return;
+    }
+
+    const sources = enc.combatants.filter((c) => c && typeof c === 'object').map((c) => ({ state: c, sb: c.StatBlock || c.Statblock }));
+    const valid = sources.filter((x) => x.sb && typeof x.sb === 'object');
+    if (valid.length < sources.length) result.warnings.push('"' + name + '": ' + (sources.length - valid.length) + ' combatant(s) had no stat block and were left out.');
+    if (valid.length === 0) {
+      result.encountersEmpty.push(name);
+      return;
+    }
+
+    const counts = {};
+    valid.forEach((x) => {
+      const n = String(x.sb.Name || '');
+      counts[n] = (counts[n] || 0) + 1;
+    });
+    const seen = {};
+    const converted = valid.map((x) => {
+      const sb = x.sb;
+      const c = x.state;
+      const baseName = String(sb.Name || 'Combatant');
+      seen[baseName] = (seen[baseName] || 0) + 1;
+      let displayName = baseName;
+      if (c.Alias) displayName = String(c.Alias);
+      else if (counts[baseName] > 1) displayName = baseName + ' ' + (c.IndexLabel ? c.IndexLabel : seen[baseName]);
+
+      const maxHp = toNumber(c.MaxHP !== undefined ? c.MaxHP : sb.HP && sb.HP.Value, null);
+      const hp = toNumber(c.CurrentHP, maxHp);
+      const combatant = {
+        id: newCombatantId(),
+        name: displayName,
+        initiative: toNumber(c.Initiative, 0),
+        isHidden: !!c.Hidden,
+        ac: toNumber(sb.AC && sb.AC.Value, null),
+        hp: hp,
+        maxHp: maxHp
+      };
+
+      const isPlayer = !!(sb.Player || c.PersistentCharacterId);
+      if (isPlayer) {
+        rememberPlayer(displayName, sb, false);
+        return combatant;
+      }
+      const resolved = resolveStatBlock(sb);
+      if (resolved) {
+        combatant.statBlockId = resolved.id;
+        const conversion = convertIINotesToCounters(groupsFor(resolved.id, resolved.html), c.CurrentNotes, c.ReactionsSpent);
+        if (conversion.counters) combatant.counters = conversion.counters;
+        result.countersConverted += conversion.converted;
+        conversion.unmatched.forEach((u) => result.countersUnmatched.push(displayName + ': "' + u.line + '" (' + u.reason + ')'));
+      }
+      return combatant;
+    });
+
+    if (clash && decisions.encounters === 'both') {
+      let n = 2;
+      while (existingNames.has((name + ' (' + n + ')').toLowerCase())) n += 1;
+      name = name + ' (' + n + ')';
+    } else if (clash && decisions.encounters === 'replace') {
+      const index = newEncounters.findIndex((e) => e.name.trim().toLowerCase() === name.toLowerCase());
+      if (index !== -1) newEncounters.splice(index, 1);
+    }
+    existingNames.add(name.toLowerCase());
+    encounterIdCounter += 1;
+    newEncounters.push({ id: 'enc-' + Date.now() + '-' + encounterIdCounter, name: name, savedAt: Date.now(), combatants: converted });
+    result.encountersAdded.push(name);
+  });
+
+  // 4. store everything. The library goes first, in a single transaction: if it fails, nothing has changed yet.
+  if (puts.length > 0) {
+    try {
+      await idbWrite({ puts: puts });
+    } catch (err) {
+      throw new ImportProblem('The browser could not store the imported stat blocks and spells.', [
+        'Message from the browser: ' + (err && err.message ? err.message : String(err)),
+        'Nothing was changed. The usual cause is that the browser\'s storage is full or blocked (for example in a private window).'
+      ]);
+    }
+  }
+  importedCreatures = newCreatures;
+  importedSpells = newSpells;
+  playerProfiles = newProfiles;
+  savedEncounters = newEncounters;
+  if (result.encountersAdded.length > 0) {
+    lastEncounterName = result.encountersAdded[result.encountersAdded.length - 1];
+    if (!persistSavedEncounters(true)) {
+      result.warnings.push('The saved encounters could not be stored in the browser (its storage is full or blocked). They are available until this page is closed.');
+    }
+  }
+  try {
+    save();
+  } catch (err) {
+    result.warnings.push('The remembered player values could not be stored in the browser (' + (err && err.message ? err.message : err) + ').');
+  }
+  renderImportedLibrary();
+  renderSavedEncounters();
+  render();
+  return result;
+}
+
+// ---- BACKUP: restore ----
+
+function describeBackup(data) {
+  const info = { combatants: 0, encounters: 0, creatures: 0, spells: 0, players: 0 };
+  Object.keys(data).forEach((key) => {
+    if (key.indexOf('Creatures.') === 0) info.creatures += 1;
+    else if (key.indexOf('Spells.') === 0) info.spells += 1;
+  });
+  const state = data[LOCAL_STORAGE_PREFIX + 'InitiativeState'];
+  if (state && typeof state === 'object') {
+    info.combatants = Array.isArray(state.combatants) ? state.combatants.length : 0;
+    info.players = state.players && typeof state.players === 'object' ? Object.keys(state.players).length : 0;
+  }
+  const encs = data[SAVED_ENCOUNTERS_KEY];
+  if (encs && typeof encs === 'object') info.encounters = Array.isArray(encs.encounters) ? encs.encounters.length : 0;
+  return info;
+}
+
+async function restoreBackup(data) {
+  const libraryRows = [];
+  const localEntries = [];
+  Object.keys(data).forEach((key) => {
+    if (key === BACKUP_MARKER_KEY) return;
+    const value = data[key];
+    if (key.indexOf('Creatures.') === 0 || key.indexOf('Spells.') === 0) {
+      if (value && typeof value === 'object') libraryRows.push({ key: key, value: value });
+    } else if (key.indexOf(LOCAL_STORAGE_PREFIX) === 0) {
+      localEntries.push([key, typeof value === 'string' ? value : JSON.stringify(value)]);
+    }
+  });
+
+  // Remember what is there now, so a failure half-way can put it back.
+  const previous = [];
+  for (let i = 0; i < localStorage.length; i++) {
+    const key = localStorage.key(i);
+    if (key && key.indexOf(LOCAL_STORAGE_PREFIX) === 0) previous.push([key, localStorage.getItem(key)]);
+  }
+  const putPreviousBack = () => {
+    try {
+      previous.forEach((pair) => localStorage.setItem(pair[0], pair[1]));
+    } catch (ignore) {
+      /* nothing more can be done */
+    }
+  };
+
+  suspendSaving = true;
+  try {
+    previous.forEach((pair) => localStorage.removeItem(pair[0]));
+    localEntries.forEach((pair) => localStorage.setItem(pair[0], pair[1]));
+  } catch (err) {
+    previous.forEach((pair) => localStorage.removeItem(pair[0]));
+    putPreviousBack();
+    suspendSaving = false;
+    throw new ImportProblem('The browser could not store the restored data.', [
+      'Message from the browser: ' + (err && err.message ? err.message : String(err)),
+      'Nothing was changed. The browser\'s storage may be full.'
+    ]);
+  }
+
+  try {
+    await idbWrite({ clear: true, puts: libraryRows });
+  } catch (err) {
+    localEntries.forEach((pair) => localStorage.removeItem(pair[0]));
+    putPreviousBack();
+    suspendSaving = false;
+    throw new ImportProblem('The browser could not store the imported stat blocks and spells from the backup.', [
+      'Message from the browser: ' + (err && err.message ? err.message : String(err)),
+      'Nothing was changed.'
+    ]);
+  }
+  return describeBackup(data);
+}
+
+// ---- THE ONE POP-UP ----
+// Every import happens in this single window. Showing a new screen replaces the contents of the same window.
+
+function getImportModalParts() {
+  const overlay = document.getElementById('modalOverlay');
+  return {
+    overlay: overlay,
+    box: overlay.querySelector('.modal-box'),
+    title: document.getElementById('modalMessage'),
+    details: document.getElementById('modalDetails'),
+    buttons: document.getElementById('modalButtons')
+  };
+}
+
+function closeImportScreen() {
+  const p = getImportModalParts();
+  p.overlay.classList.add('hidden');
+  p.title.classList.remove('modal-title');
+  p.box.classList.remove('modal-wide');
+  p.details.classList.add('hidden');
+  p.details.innerHTML = '';
+  p.buttons.innerHTML = '';
+}
+
+// spec: { title, blocks: [...], buttons: [{ label, value, className }] }
+// block types: { type: 'text', text } { type: 'lines', heading, lines: [text | { text, code }], kind: 'ok' | 'warn' | 'error' }
+//              { type: 'choice', name, title, options: [{ value, label }], value }
+// Resolves with { value, choices } when a button is pressed. With no buttons it just shows the screen.
+function showImportScreen(spec) {
+  const p = getImportModalParts();
+  p.title.textContent = spec.title || '';
+  p.title.classList.add('modal-title');
+  p.box.classList.add('modal-wide');
+  p.details.classList.remove('hidden');
+  p.details.innerHTML = '';
+  p.buttons.innerHTML = '';
+
+  const radioGroups = [];
+  (spec.blocks || []).forEach((block) => {
+    const wrap = document.createElement('div');
+    wrap.className = 'report-block';
+    if (block.type === 'text') {
+      const para = document.createElement('p');
+      para.className = 'report-text';
+      para.textContent = block.text;
+      wrap.appendChild(para);
+    } else if (block.type === 'lines') {
+      if (block.heading) {
+        const h = document.createElement('div');
+        h.className = 'report-heading report-' + (block.kind || 'ok');
+        h.textContent = block.heading;
+        wrap.appendChild(h);
+      }
+      const ul = document.createElement('ul');
+      ul.className = 'report-lines';
+      block.lines.forEach((line) => {
+        const li = document.createElement('li');
+        const text = typeof line === 'string' ? line : line.text;
+        if (typeof line !== 'string' && line.code) li.className = 'report-code';
+        li.textContent = text;
+        ul.appendChild(li);
+      });
+      wrap.appendChild(ul);
+    } else if (block.type === 'choice') {
+      const title = document.createElement('div');
+      title.className = 'report-heading report-warn';
+      title.textContent = block.title;
+      wrap.appendChild(title);
+      if (block.lines && block.lines.length) {
+        const ul = document.createElement('ul');
+        ul.className = 'report-lines';
+        block.lines.forEach((line) => {
+          const li = document.createElement('li');
+          li.textContent = line;
+          ul.appendChild(li);
+        });
+        wrap.appendChild(ul);
+      }
+      block.options.forEach((option) => {
+        const label = document.createElement('label');
+        label.className = 'report-radio';
+        const input = document.createElement('input');
+        input.type = 'radio';
+        input.name = 'import-choice-' + block.name;
+        input.value = option.value;
+        input.checked = option.value === block.value;
+        label.appendChild(input);
+        label.appendChild(document.createTextNode(' ' + option.label));
+        wrap.appendChild(label);
+      });
+      radioGroups.push(block.name);
+    }
+    p.details.appendChild(wrap);
+  });
+
+  p.overlay.classList.remove('hidden');
+  p.details.scrollTop = 0;
+
+  return new Promise((resolve) => {
+    (spec.buttons || []).forEach((buttonInfo) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.textContent = buttonInfo.label;
+      btn.className = buttonInfo.className || 'btn-secondary';
+      btn.addEventListener('click', () => {
+        const choices = {};
+        radioGroups.forEach((name) => {
+          const checked = p.details.querySelector('input[name="import-choice-' + name + '"]:checked');
+          choices[name] = checked ? checked.value : '';
+        });
+        resolve({ value: buttonInfo.value, choices: choices });
+      });
+      p.buttons.appendChild(btn);
+    });
+  });
+}
+
+function showImportBusy(text) {
+  showImportScreen({ title: text, blocks: [], buttons: [] });
+}
+
+function limitedLines(lines, limit) {
+  if (lines.length <= limit) return lines;
+  return lines.slice(0, limit).concat(['... and ' + (lines.length - limit) + ' more']);
+}
+
+function nameLines(names, oneLine, manyLine) {
+  // oneLine(name) makes the line for a single item; manyLine(count) the single line used when there are many.
+  if (names.length === 0) return [];
+  if (names.length <= REPORT_LIST_LIMIT) return names.map(oneLine);
+  return [manyLine(names.length)];
+}
+
+function problemBlocks(problems) {
+  return problems.map((pr) => ({
+    type: 'lines',
+    heading: 'Could not import "' + pr.file + '"',
+    kind: 'error',
+    lines: ['What failed: ' + pr.message].concat(pr.details || []).concat(['Nothing from this file was imported.'])
+  }));
+}
+
+function buildResultSpec(result, problems, plan) {
+  const lines = [];
+  nameLines(result.creaturesAdded, (n) => n + ' stat block imported', (c) => c + ' stat blocks imported').forEach((l) => lines.push(l));
+  nameLines(result.creaturesUpdated, (n) => n + ' stat block updated (it was already imported)', (c) => c + ' stat blocks updated (they were already imported)').forEach((l) => lines.push(l));
+  nameLines(result.spellsAdded, (n) => n + ' spell imported', (c) => c + ' spells imported').forEach((l) => lines.push(l));
+  nameLines(result.spellsUpdated, (n) => n + ' spell updated (it was already imported)', (c) => c + ' spells updated (they were already imported)').forEach((l) => lines.push(l));
+  nameLines(result.encountersAdded, (n) => '"' + n + '" saved encounter imported', (c) => c + ' saved encounters imported').forEach((l) => lines.push(l));
+  nameLines(result.embeddedAdded, (n) => n + ' stat block created from a saved encounter', (c) => c + ' stat blocks created from saved encounters').forEach((l) => lines.push(l));
+  nameLines(result.players, (n) => n + ': AC and max HP remembered', (c) => c + ' players: AC and max HP remembered').forEach((l) => lines.push(l));
+
+  const notes = [];
+  if (result.creaturesSkipped > 0) notes.push(plural(result.creaturesSkipped, 'stat block', 'stat blocks') + ' skipped (the same name and source already exist on the site)');
+  if (result.spellsSkipped > 0) notes.push(plural(result.spellsSkipped, 'spell', 'spells') + ' skipped (the name already exists on the site)');
+  if (result.encountersSkipped.length > 0) notes.push(plural(result.encountersSkipped.length, 'saved encounter', 'saved encounters') + ' skipped (the name already exists)');
+  if (result.encountersEmpty.length > 0) notes.push(plural(result.encountersEmpty.length, 'saved encounter', 'saved encounters') + ' skipped (no usable combatants): ' + limitedLines(result.encountersEmpty, 3).join(', '));
+  if (result.countersConverted > 0) notes.push(plural(result.countersConverted, 'counter', 'counters') + ' from the notes converted to checkboxes');
+  if (plan.ignoredKeys > 0) notes.push('Ignored ' + plural(plan.ignoredKeys, 'entry', 'entries') + ' this site does not use (such as Improved Initiative settings and key bindings)');
+
+  const blocks = [];
+  if (lines.length === 0 && problems.length === 0 && result.warnings.length === 0) {
+    lines.push('Nothing new was imported.');
+  }
+  if (lines.length > 0) blocks.push({ type: 'lines', heading: problems.length > 0 ? 'Imported' : '', kind: 'ok', lines: lines });
+  if (notes.length > 0) blocks.push({ type: 'lines', heading: 'Notes', kind: 'warn', lines: notes });
+
+  const attention = [];
+  result.warnings.forEach((w) => attention.push(w));
+  if (result.countersUnmatched.length > 0) {
+    attention.push(
+      plural(result.countersUnmatched.length, 'counter note could not be matched with certainty and was left unticked', 'counter notes could not be matched with certainty and were left unticked') + ':'
+    );
+    limitedLines(result.countersUnmatched, REPORT_DETAIL_LIMIT).forEach((l) => attention.push('   ' + l));
+  }
+  if (plan.skipped.length > 0) {
+    attention.push(plural(plan.skipped.length, 'entry was', 'entries were') + ' left out because ' + (plan.skipped.length === 1 ? 'it' : 'they') + ' could not be read:');
+    limitedLines(plan.skipped, REPORT_DETAIL_LIMIT).forEach((l) => attention.push('   ' + l));
+  }
+  if (attention.length > 0) blocks.push({ type: 'lines', heading: 'Needs attention', kind: 'error', lines: attention });
+
+  problemBlocks(problems).forEach((b) => blocks.push(b));
+
+  const title = problems.length > 0 || attention.length > 0 ? 'Import finished with problems' : 'Import complete';
+  return { title: title, blocks: blocks, buttons: [{ label: 'OK', value: 'ok', className: 'btn-primary' }] };
+}
+
+function buildFailureSpec(problems, extraText) {
+  const blocks = [];
+  if (extraText) blocks.push({ type: 'text', text: extraText });
+  problemBlocks(problems).forEach((b) => blocks.push(b));
+  return { title: 'Import failed', blocks: blocks, buttons: [{ label: 'OK', value: 'ok', className: 'btn-primary' }] };
+}
+
+function buildPreviewSpec(plan, conflicts, problems) {
+  const found = [];
+  if (plan.creatures.size > 0) found.push(plural(plan.creatures.size, 'stat block', 'stat blocks'));
+  if (plan.spells.size > 0) found.push(plural(plan.spells.size, 'spell', 'spells'));
+  if (plan.encounters.length > 0) found.push(plural(plan.encounters.length, 'saved encounter', 'saved encounters'));
+  if (plan.characters.length > 0) found.push(plural(plan.characters.length, 'player character', 'player characters'));
+
+  const blocks = [{ type: 'text', text: 'Found: ' + found.join(', ') + '. Choose what to do about the items below, then press Import.' }];
+  if (conflicts.creatures.length > 0) {
+    blocks.push({
+      type: 'choice',
+      name: 'creatures',
+      title: plural(conflicts.creatures.length, 'stat block already exists', 'stat blocks already exist') + ' on the site (same name and same source)',
+      lines: conflicts.creatures.length <= REPORT_LIST_LIMIT ? conflicts.creatures : [],
+      options: [
+        { value: 'skip', label: 'Skip them' },
+        { value: 'add', label: 'Add them anyway, as separate entries in Imported' }
+      ],
+      value: 'skip'
+    });
+  }
+  if (conflicts.spells.length > 0) {
+    blocks.push({
+      type: 'choice',
+      name: 'spells',
+      title: plural(conflicts.spells.length, 'spell already exists', 'spells already exist') + ' on the site under the same name',
+      lines: conflicts.spells.length <= REPORT_LIST_LIMIT ? conflicts.spells : [],
+      options: [
+        { value: 'skip', label: 'Skip them' },
+        { value: 'add', label: 'Add them anyway, as separate entries in Imported' }
+      ],
+      value: 'skip'
+    });
+  }
+  if (conflicts.encounters.length > 0) {
+    blocks.push({
+      type: 'choice',
+      name: 'encounters',
+      title: plural(conflicts.encounters.length, 'saved encounter has', 'saved encounters have') + ' the same name as one you already have',
+      lines: conflicts.encounters.length <= REPORT_LIST_LIMIT ? conflicts.encounters : [],
+      options: [
+        { value: 'both', label: 'Keep both (the new one gets a number)' },
+        { value: 'replace', label: 'Replace the existing ones' },
+        { value: 'skip', label: 'Skip the new ones' }
+      ],
+      value: 'both'
+    });
+  }
+  problemBlocks(problems).forEach((b) => blocks.push(b));
+  return {
+    title: 'Review before importing',
+    blocks: blocks,
+    buttons: [
+      { label: 'Import', value: 'import', className: 'btn-primary' },
+      { label: 'Cancel', value: 'cancel', className: 'btn-secondary' }
+    ]
+  };
+}
+
+// ---- THE IMPORT, FROM THE FILES TO THE RESULT ----
+
+async function runImport(fileList) {
+  const files = Array.from(fileList || []);
+  if (files.length === 0) return;
+  if (importInProgress) {
+    showToast('An import is already in progress');
+    return;
+  }
+  importInProgress = true;
+  try {
+    showImportBusy('Reading ' + plural(files.length, 'file', 'files') + '...');
+    // Let the window appear before the (possibly long) reading starts.
+    await new Promise((resolve) => setTimeout(resolve, 30));
+
+    const payloads = [];
+    const problems = [];
+    for (const file of files) {
+      try {
+        payloads.push(parseImportFile(file.name, await readFileAsText(file)));
+      } catch (err) {
+        problems.push(problemFromError(file.name, err));
+      }
+    }
+
+    const backups = payloads.filter((p) => p.backup);
+    if (backups.length > 0) {
+      await runBackupRestore(backups, payloads, problems);
+      return;
+    }
+
+    const plan = combinePayloads(payloads);
+    const importable = plan.creatures.size + plan.spells.size + plan.characters.length + plan.encounters.length;
+    if (importable === 0) {
+      if (problems.length === 0) {
+        const lines = ['The files were readable but contained nothing that can be imported.'].concat(limitedLines(plan.skipped, REPORT_DETAIL_LIMIT));
+        problems.push({ file: files.map((f) => f.name).join(', '), message: 'Nothing to import.', details: lines });
+      }
+      await showImportScreen(buildFailureSpec(problems));
+      closeImportScreen();
+      return;
+    }
+
+    let decisions = { creatures: 'skip', spells: 'skip', encounters: 'both' };
+    const conflicts = analyseConflicts(plan);
+    if (conflicts.any) {
+      const answer = await showImportScreen(buildPreviewSpec(plan, conflicts, problems));
+      if (answer.value !== 'import') {
+        closeImportScreen();
+        return;
+      }
+      decisions = Object.assign(decisions, answer.choices);
+    }
+
+    showImportBusy('Importing...');
+    await new Promise((resolve) => setTimeout(resolve, 30));
+    let result;
+    try {
+      result = await applyImportPlan(plan, decisions);
+    } catch (err) {
+      const problem = problemFromError(files.map((f) => f.name).join(', '), err);
+      await showImportScreen(buildFailureSpec(problems.concat([problem])));
+      closeImportScreen();
+      return;
+    }
+    await showImportScreen(buildResultSpec(result, problems, plan));
+    closeImportScreen();
+  } catch (err) {
+    console.error(err);
+    try {
+      await showImportScreen(buildFailureSpec([problemFromError('(import)', err)]));
+    } finally {
+      closeImportScreen();
+    }
+  } finally {
+    importInProgress = false;
+  }
+}
+
+async function runBackupRestore(backups, payloads, problems) {
+  const backup = backups[0];
+  const marker = backup.backup[BACKUP_MARKER_KEY];
+  const version = marker && typeof marker === 'object' ? toNumber(marker.Version, 1) : 1;
+  const extra = [];
+  if (backups.length > 1) extra.push('Only one backup can be restored at a time, so "' + backups[0].file + '" is the one that will be used. Import the other backup separately.');
+  const others = payloads.filter((p) => !p.backup);
+  if (others.length > 0) extra.push(plural(others.length, 'other file was', 'other files were') + ' not imported, because restoring a backup replaces everything. Import them separately afterwards.');
+
+  if (version > BACKUP_VERSION) {
+    problems.push({
+      file: backup.file,
+      message: 'This backup was made by a newer version of the DM Screen.',
+      details: ['The backup has version ' + version + ', but this page only understands versions up to ' + BACKUP_VERSION + '.', 'Update the website files first, then try again.']
+    });
+    await showImportScreen(buildFailureSpec(problems));
+    closeImportScreen();
+    return;
+  }
+
+  const info = describeBackup(backup.backup);
+  const exported = marker && marker.ExportedAt ? ' made on ' + String(marker.ExportedAt).slice(0, 10) : '';
+  const contents = [
+    plural(info.combatants, 'combatant', 'combatants') + ' in the turn order',
+    plural(info.encounters, 'saved encounter', 'saved encounters'),
+    plural(info.creatures, 'imported stat block', 'imported stat blocks'),
+    plural(info.spells, 'imported spell', 'imported spells'),
+    plural(info.players, 'remembered player', 'remembered players'),
+    'the round counter, the time and the date'
+  ];
+  const warnBlocks = [{ type: 'lines', heading: 'Warning', kind: 'error', lines: ['This replaces EVERYTHING this site has saved in the browser (turn order, saved encounters, imported stat blocks and spells, time and date, remembered players) with the contents of the backup. This cannot be undone.'] }];
+  if (extra.length > 0) warnBlocks.push({ type: 'lines', heading: 'Notes', kind: 'warn', lines: extra });
+  const answer = await showImportScreen({
+    title: 'Restore this backup?',
+    blocks: [{ type: 'text', text: '"' + backup.file + '" is a DM Screen backup' + exported + '. It contains:' }, { type: 'lines', heading: '', kind: 'ok', lines: contents }].concat(warnBlocks).concat(problemBlocks(problems)),
+    buttons: [
+      { label: 'Replace everything', value: 'restore', className: 'btn-danger' },
+      { label: 'Cancel', value: 'cancel', className: 'btn-secondary' }
+    ]
+  });
+  if (answer.value !== 'restore') {
+    closeImportScreen();
+    return;
+  }
+
+  showImportBusy('Restoring the backup...');
+  await new Promise((resolve) => setTimeout(resolve, 30));
+  try {
+    await restoreBackup(backup.backup);
+  } catch (err) {
+    await showImportScreen(buildFailureSpec(problems.concat([problemFromError(backup.file, err)])));
+    closeImportScreen();
+    return;
+  }
+  await showImportScreen({
+    title: 'Backup restored',
+    blocks: [{ type: 'lines', heading: '', kind: 'ok', lines: contents.map((c) => c + ' restored') }, { type: 'text', text: 'The page will now reload to show the restored data.' }],
+    buttons: [{ label: 'OK', value: 'ok', className: 'btn-primary' }]
+  });
+  window.location.reload();
+}
+
+// ---- EXPORT ----
+
+function downloadTextFile(filename, text) {
+  const blob = new Blob([text], { type: 'application/json' });
+  const url = URL.createObjectURL(blob);
+  const link = document.createElement('a');
+  link.href = url;
+  link.download = filename;
+  document.body.appendChild(link);
+  link.click();
+  link.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 10000);
+}
+
+async function exportBackup() {
+  if (importInProgress) {
+    showToast('Wait for the import to finish first');
+    return;
+  }
+  try {
+    save(); // make sure what is on screen is what is stored
+    const out = {};
+    out[BACKUP_MARKER_KEY] = { Version: BACKUP_VERSION, App: 'DM Screen', ExportedAt: new Date().toISOString() };
+
+    const localKeys = [];
+    for (let i = 0; i < localStorage.length; i++) {
+      const key = localStorage.key(i);
+      if (key && key.indexOf(LOCAL_STORAGE_PREFIX) === 0) localKeys.push(key);
+    }
+    localKeys.sort().forEach((key) => {
+      const raw = localStorage.getItem(key);
+      try {
+        out[key] = JSON.parse(raw);
+      } catch (err) {
+        out[key] = raw;
+      }
+    });
+
+    let rows;
+    try {
+      rows = await idbReadAll();
+    } catch (err) {
+      rows = [];
+      importedCreatures.forEach((value, id) => rows.push({ key: 'Creatures.' + id, value: value }));
+      importedSpells.forEach((value, id) => rows.push({ key: 'Spells.' + id, value: value }));
+    }
+    rows.sort((a, b) => (a.key < b.key ? -1 : a.key > b.key ? 1 : 0)).forEach((row) => {
+      out[row.key] = row.value;
+    });
+
+    const text = '{\n' + Object.keys(out).map((key) => JSON.stringify(key) + ': ' + JSON.stringify(out[key])).join(',\n') + '\n}\n';
+    const now = new Date();
+    const pad = (n) => String(n).padStart(2, '0');
+    const filename = 'dm-screen-backup-' + now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + '.json';
+    downloadTextFile(filename, text);
+    showToast('Backup downloaded: ' + filename, 4000);
+  } catch (err) {
+    showToast('Could not create the backup: ' + (err && err.message ? err.message : err), 6000);
+  }
+}
+
+// ---- IMPORT / EXPORT: BUTTONS AND DRAG AND DROP ----
+
+function setupImportExport() {
+  const importBtn = document.getElementById('importBtn');
+  const exportBtn = document.getElementById('exportBtn');
+  const fileInput = document.getElementById('importFileInput');
+  if (exportBtn) exportBtn.addEventListener('click', exportBackup);
+  if (importBtn && fileInput) {
+    importBtn.addEventListener('click', () => fileInput.click());
+    fileInput.addEventListener('change', () => {
+      const files = Array.from(fileInput.files || []);
+      fileInput.value = '';
+      runImport(files);
+    });
+  }
+
+  // Drag and drop: dropping files anywhere on the page imports them.
+  const overlay = document.getElementById('dropOverlay');
+  let dragDepth = 0;
+  const hasFiles = (e) => !!(e.dataTransfer && Array.from(e.dataTransfer.types || []).indexOf('Files') !== -1);
+  const hide = () => {
+    dragDepth = 0;
+    if (overlay) overlay.classList.add('hidden');
+  };
+  window.addEventListener('dragenter', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    dragDepth += 1;
+    if (overlay) overlay.classList.remove('hidden');
+  });
+  window.addEventListener('dragover', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    e.dataTransfer.dropEffect = 'copy';
+  });
+  window.addEventListener('dragleave', (e) => {
+    if (!hasFiles(e)) return;
+    dragDepth = Math.max(0, dragDepth - 1);
+    if (dragDepth === 0) hide();
+  });
+  window.addEventListener('drop', (e) => {
+    if (!hasFiles(e)) return;
+    e.preventDefault();
+    hide();
+    runImport(Array.from(e.dataTransfer.files || []));
+  });
+
+  // Delete buttons inside the two "Imported" dropdowns.
+  document.addEventListener('click', (e) => {
+    const btn = e.target.closest ? e.target.closest('[data-imported-action]') : null;
+    if (!btn) return;
+    e.preventDefault();
+    const action = btn.dataset.importedAction;
+    if (action === 'delete-monster') deleteImportedItems('monster', btn.dataset.importedId);
+    else if (action === 'delete-spell') deleteImportedItems('spell', btn.dataset.importedId);
+    else if (action === 'delete-all-monsters') deleteImportedItems('monster', null);
+    else if (action === 'delete-all-spells') deleteImportedItems('spell', null);
+  });
+}
+
+
 // ---- WIRING EVERYTHING UP ----
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -5215,6 +7511,8 @@ document.addEventListener('DOMContentLoaded', () => {
   loadSavedEncounters();
   renderSavedEncounters();
   setupCounterAndEncounterEvents();
+  setupImportExport();
+  loadImportedLibrary();
 
   // Restore the Reference pane's open/closed dropdowns from this
   // browser session (if any), then start tracking further changes so
@@ -5380,6 +7678,12 @@ document.addEventListener('DOMContentLoaded', () => {
     const downBtn = e.target.closest('.tie-down');
     if (downBtn) {
       moveTieDown(downBtn.dataset.id);
+      return;
+    }
+
+    const hpBtn = e.target.closest('.row-hp-btn');
+    if (hpBtn) {
+      openDamagePrompt(hpBtn.dataset.id);
       return;
     }
 

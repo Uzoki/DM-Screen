@@ -17,7 +17,12 @@
 <body>
   <div class="app">
     <header class="app-header">
-      <h1>DM Screen</h1>
+      <div class="header-title-group">
+        <h1>DM Screen</h1>
+        <button id="importBtn" class="btn-secondary header-file-btn" type="button">Import</button>
+        <button id="exportBtn" class="btn-secondary header-file-btn" type="button">Export</button>
+        <input type="file" id="importFileInput" class="hidden" multiple accept=".json,.xml,application/json,text/xml,application/xml" />
+      </div>
 
       <div class="header-controls">
 
@@ -975,8 +980,13 @@
   <div id="modalOverlay" class="modal-overlay hidden">
     <div class="modal-box">
       <p id="modalMessage"></p>
+      <div id="modalDetails" class="modal-details hidden"></div>
       <div id="modalButtons" class="modal-buttons"></div>
     </div>
+  </div>
+
+  <div id="dropOverlay" class="drop-overlay hidden" aria-hidden="true">
+    <div class="drop-overlay-box">Drop files here to import them</div>
   </div>
 
   <div id="scrollNav" class="scroll-nav">
