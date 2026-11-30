@@ -1658,10 +1658,14 @@ async function clearMobCalculator() {
 
 // Turns one data entry (and any nested children) into its
 // <details class="condition-dropdown"> HTML string.
-// An entry marked "lazy": true in a data file (every monster) is built as an
-// empty dropdown. Its html is kept here and only turned into page elements
+// An entry marked "lazy": true (every monster, every individual spell and feat
+// in the data files, and every imported stat block and imported spell) is built
+// as an empty dropdown. Its html is kept here and only turned into page elements
 // the first time the dropdown is opened (see fillLazyEntry below), so the
-// thousands of stat blocks don't slow down the page or the search.
+// thousands of stat blocks and spells don't slow down the page or the search.
+// Only entries WITHOUT nested dropdowns may be lazy: a lazy entry leaves out its
+// children, and anything nested inside its html does not exist on the page until
+// it is opened, so links to it would not work.
 const lazyEntryHtml = new Map();
 const lazyEntryText = new Map();
 const LAZY_AUTO_OPEN_LIMIT = 12; // a search opens matching lazy entries only when there are this few
@@ -1699,7 +1703,7 @@ function fillLazyEntry(el, skipHighlight) {
   if (!body) return;
   body.innerHTML = lazyEntryHtml.get(el.id) || '';
   enrichStatBlocks(body);
-  if (importedDomIdToRawId.has(el.id)) {
+  if (importedDomIdToRawId.has(el.id) && el.id.indexOf('monster-') === 0) {
     body.insertAdjacentHTML(
       'beforeend',
       '<div class="imported-actions"><button type="button" class="btn-danger" data-imported-action="delete-monster" data-imported-id="' +
@@ -1712,20 +1716,31 @@ function fillLazyEntry(el, skipHighlight) {
   }
 }
 
+// Turns HTML entities in a piece of text into the characters they stand for, in
+// ONE pass (so "&amp;#39;" correctly becomes "&#39;", exactly as the browser shows it).
+// Numeric entities ("&#39;", "&#189;", "&#x2019;") are all handled; named ones are
+// handled for the list below, and any other name is left as it is.
+const SEARCH_NAMED_ENTITIES = {
+  amp: '&', lt: '<', gt: '>', quot: '"', apos: "'", nbsp: '\u00a0', mdash: '\u2014', ndash: '\u2013',
+  middot: '\u00b7', hellip: '\u2026', rsquo: '\u2019', lsquo: '\u2018', rdquo: '\u201d', ldquo: '\u201c',
+  times: '\u00d7', minus: '\u2212', frac12: '\u00bd'
+};
+
+function decodeSearchEntities(text) {
+  return text.replace(/&(?:#(\d+)|#[xX]([0-9a-fA-F]+)|([a-zA-Z][a-zA-Z0-9]*));/g, (match, dec, hex, name) => {
+    if (name) return Object.prototype.hasOwnProperty.call(SEARCH_NAMED_ENTITIES, name) ? SEARCH_NAMED_ENTITIES[name] : match;
+    const code = dec ? parseInt(dec, 10) : parseInt(hex, 16);
+    return code > 0 && code <= 0x10ffff ? String.fromCodePoint(code) : match;
+  });
+}
+
 // The searchable text of a lazy dropdown (its title plus the text of its
-// stat block), worked out from the stored html so nothing has to be built.
+// stat block or spell), worked out from the stored html so nothing has to be built.
 function lazyOwnText(el) {
   let t = lazyEntryText.get(el.id);
   if (t === undefined) {
     const summary = el.querySelector(':scope > summary');
-    const plain = (lazyEntryHtml.get(el.id) || '')
-      .replace(/<[^>]*>/g, '')
-      .replace(/&nbsp;/g, '\u00a0')
-      .replace(/&mdash;/g, '\u2014')
-      .replace(/&lt;/g, '<')
-      .replace(/&gt;/g, '>')
-      .replace(/&quot;/g, '"')
-      .replace(/&amp;/g, '&');
+    const plain = decodeSearchEntities((lazyEntryHtml.get(el.id) || '').replace(/<[^>]*>/g, ''));
     t = ((summary ? summary.textContent : '') + plain).toLowerCase();
     lazyEntryText.set(el.id, t);
   }
@@ -6086,7 +6101,8 @@ function renderImportedLibrary() {
       html:
         spellToHtml(sp) +
         '<div class="imported-actions"><button type="button" class="btn-danger" data-imported-action="delete-spell" data-imported-id="' +
-        escapeHtml(row.rawId) + '">Delete this imported spell</button></div>'
+        escapeHtml(row.rawId) + '">Delete this imported spell</button></div>',
+      lazy: true
     };
   });
   renderImportedSection(
