@@ -2716,7 +2716,7 @@ function buildCounterPanelHtml(c) {
   });
   return (
     '<div class="counter-panel" data-combatant-id="' + escapeHtml(c.id) + '">' +
-    '<div class="counter-head"><span class="counter-title">Uses (ticked = used)</span>' +
+    '<div class="counter-head">' +
     '<button type="button" class="btn-secondary counter-reset-btn">Reset boxes</button></div>' +
     rows +
     '</div>'
@@ -4067,9 +4067,10 @@ function enrichStatBlocks(rootEl) {
 
 // ---- DICE ROLL POP-UPS ----
 // Clicking a rollable value rolls it and shows a small square (a "card")
-// floating over the lower-left corner of the Combat pane, with the total,
-// the individual dice, and a Reroll button. If the Combat pane is hidden (or
-// scrolled out of reach) the result is shown as a message instead.
+// pinned to the very top of the page, over the top bar. A card has three lines:
+// who rolled what, the total, and the sum. Its top row holds the reroll icon,
+// the green A (reroll with advantage), the red D (reroll with disadvantage)
+// and the X.
 
 // Rolls the expression once, or twice for advantage / disadvantage (keeping the higher / lower total).
 // The discarded roll is kept so the pop-up can show it.
@@ -4083,39 +4084,57 @@ function rollWithMode(parsed, mode) {
   return { rolls: kept.rolls, total: kept.total, mode: mode, dropped: dropped };
 }
 
-function appendRollChips(container, parsed, rolls, total) {
-  rolls.forEach((value) => {
-    const chip = document.createElement('span');
-    chip.className = 'roll-chip';
-    if (value === parsed.sides) chip.classList.add('roll-chip-max');
-    if (value === 1) chip.classList.add('roll-chip-min');
-    chip.textContent = value;
-    container.appendChild(chip);
+// The reroll icon: two arrows chasing each other's tail in a circle.
+const REROLL_ICON_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">' +
+  '<path d="M3 12a9 9 0 0 1 9-9 9.75 9.75 0 0 1 6.74 2.74L21 8"/><path d="M21 3v5h-5"/>' +
+  '<path d="M21 12a9 9 0 0 1-9 9 9.75 9.75 0 0 1-6.74-2.74L3 16"/><path d="M8 16H3v5"/></svg>';
+
+// The dice values of a roll as "3 + 5", with the modifier after them ("3 + 5 + 2").
+// The highest possible value is green and a 1 is red.
+function appendRollParts(container, parsed, rolls) {
+  rolls.forEach((value, index) => {
+    if (index > 0) container.appendChild(document.createTextNode(' + '));
+    const span = document.createElement('span');
+    if (value === parsed.sides) span.className = 'roll-num-max';
+    else if (value === 1) span.className = 'roll-num-min';
+    span.textContent = value;
+    container.appendChild(span);
   });
-  const calc = document.createElement('span');
-  calc.textContent = (formatRollModifier(parsed.modifier).trim() + ' = ' + total).trim();
-  container.appendChild(calc);
+  const modifierText = formatRollModifier(parsed.modifier);
+  if (modifierText) container.appendChild(document.createTextNode(modifierText));
+}
+
+// "9 + 2 = 11". A single die without a modifier is just "9".
+function appendRollSum(container, parsed, rolls, total) {
+  if (rolls.length === 0) {
+    container.appendChild(document.createTextNode(String(total)));
+    return;
+  }
+  appendRollParts(container, parsed, rolls);
+  if (!(rolls.length === 1 && parsed.modifier === 0)) {
+    container.appendChild(document.createTextNode(' = ' + total));
+  }
+}
+
+// "1d20 + 2 = 9 + 2 = 11"
+function renderRollFormula(el, parsed, rolls, total) {
+  el.innerHTML = '';
+  el.appendChild(document.createTextNode(parsed.count + 'd' + parsed.sides + formatRollModifier(parsed.modifier) + ' = '));
+  appendRollSum(el, parsed, rolls, total);
 }
 
 function updateRollCard(card, parsed, result) {
   latestRollTotal = result.total;
+  card._rollTotal = result.total;
   card.querySelector('.roll-card-total').textContent = result.total;
-  const modeText = result.mode === 'advantage' ? ' (advantage)' : result.mode === 'disadvantage' ? ' (disadvantage)' : '';
-  card.querySelector('.roll-card-expr').textContent =
-    'Rolled ' + parsed.count + 'd' + parsed.sides + formatRollModifier(parsed.modifier) + modeText;
-
-  const rollsEl = card.querySelector('.roll-card-rolls');
-  rollsEl.innerHTML = '';
-  appendRollChips(rollsEl, parsed, result.rolls, result.total);
+  renderRollFormula(card.querySelector('.roll-card-formula'), parsed, result.rolls, result.total);
 
   const droppedEl = card.querySelector('.roll-card-dropped');
   droppedEl.innerHTML = '';
   if (result.dropped) {
-    const label = document.createElement('span');
-    label.className = 'roll-card-dropped-label';
-    label.textContent = 'Discarded:';
-    droppedEl.appendChild(label);
-    appendRollChips(droppedEl, parsed, result.dropped.rolls, result.dropped.total);
+    droppedEl.appendChild(document.createTextNode((result.mode === 'advantage' ? 'Advantage' : 'Disadvantage') + ', discarded '));
+    appendRollSum(droppedEl, parsed, result.dropped.rolls, result.dropped.total);
   }
 }
 
@@ -4125,10 +4144,7 @@ const ROLL_CARD_WIDTH = 150; // keep in step with .roll-card in styles.css
 const ROLL_CARD_GAP = 8;     // keep in step with .roll-cards in styles.css
 
 function getMaxRollCards() {
-  const dock = document.getElementById('rollDock');
-  const left = dock ? parseFloat(dock.style.left) : NaN;
-  const startX = isNaN(left) ? 8 : left;
-  const available = window.innerWidth - startX - 8;
+  const available = window.innerWidth - 16;
   return Math.max(4, Math.floor((available + ROLL_CARD_GAP) / (ROLL_CARD_WIDTH + ROLL_CARD_GAP)));
 }
 
@@ -4140,17 +4156,60 @@ function trimRollCards() {
   updateRollDock();
 }
 
-// Lines the roll cards up with the left edge of the Combat pane. Returns
-// false if the Combat pane isn't on screen.
+// The roll pop-ups live in a dock that is pinned to the very top of the page (see .roll-dock in styles.css),
+// whatever panes are showing. Returns false only if the dock does not exist.
 function syncRollDock() {
   const dock = document.getElementById('rollDock');
-  const pane = document.getElementById('paneGroup');
-  if (!dock || !pane) return false;
-  const hidden = pane.classList.contains('column-collapsed') || pane.getBoundingClientRect().width < 100;
-  dock.classList.toggle('hidden', hidden);
-  if (hidden) return false;
-  dock.style.left = Math.max(8, pane.getBoundingClientRect().left + 8) + 'px';
+  if (!dock) return false;
+  dock.classList.remove('hidden');
   return true;
+}
+
+// The one line "who what" at the top of a pop-up, for example "Living Cloudkill Initiative".
+function setRollCardTitle(card, who, what) {
+  const titleEl = card.querySelector('.roll-card-title');
+  titleEl.innerHTML = '';
+  if (who) {
+    const whoEl = document.createElement('span');
+    whoEl.className = 'roll-card-who';
+    whoEl.textContent = who;
+    titleEl.appendChild(whoEl);
+  }
+  if (who && what) titleEl.appendChild(document.createTextNode(' '));
+  if (what) {
+    const whatEl = document.createElement('span');
+    whatEl.className = 'roll-card-what';
+    whatEl.textContent = what;
+    titleEl.appendChild(whatEl);
+  }
+  card.title = [who, what].filter(Boolean).join(' ');
+}
+
+// Builds an empty pop-up: a top row with the small icons (reroll, A, D, X), then the title, the total,
+// the sum, the discarded roll and the status line.
+function createRollCard(who, what, withAdvantage) {
+  const card = document.createElement('div');
+  card.className = 'roll-card';
+  card.innerHTML =
+    '<div class="roll-card-bar">' +
+    '<button type="button" class="roll-card-icon roll-card-reroll" title="Reroll" aria-label="Reroll">' + REROLL_ICON_SVG + '</button>' +
+    (withAdvantage
+      ? '<button type="button" class="roll-card-icon roll-card-adv" title="Reroll with advantage" aria-label="Reroll with advantage">A</button>' +
+        '<button type="button" class="roll-card-icon roll-card-dis" title="Reroll with disadvantage" aria-label="Reroll with disadvantage">D</button>'
+      : '') +
+    '<button type="button" class="roll-card-icon roll-card-close" title="Close" aria-label="Close">\u00d7</button>' +
+    '</div>' +
+    '<div class="roll-card-title"></div>' +
+    '<div class="roll-card-total"></div>' +
+    '<div class="roll-card-formula"></div>' +
+    '<div class="roll-card-dropped"></div>' +
+    '<div class="roll-card-status"></div>';
+  setRollCardTitle(card, who, what);
+  card.querySelector('.roll-card-close').addEventListener('click', () => {
+    card.remove();
+    updateRollDock();
+  });
+  return card;
 }
 
 const ABILITY_NAMES = { str: 'Strength', dex: 'Dexterity', con: 'Constitution', int: 'Intelligence', wis: 'Wisdom', cha: 'Charisma' };
@@ -4242,7 +4301,106 @@ function getRollDescription(el, expression) {
 }
 
 function describeRollSource(el) {
-  return { who: getRollOwnerName(el), what: getRollDescription(el, el.dataset.roll || '') };
+  const what = getRollDescription(el, el.dataset.roll || '');
+  return { who: getRollOwnerName(el), what: what, isInitiative: isInitiativeRoll(el, what) };
+}
+
+// True only for the roll of the "Initiative" line of a stat block (not an ability or a trait that happens
+// to have that name).
+function isInitiativeRoll(el, what) {
+  if (what !== 'Initiative') return false;
+  const block = el.closest('p, li');
+  if (!block) return false;
+  let strong = null;
+  block.querySelectorAll('strong').forEach((s) => {
+    if (s.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) strong = s;
+  });
+  return !!strong && strong.textContent.trim() === 'Initiative' && !strong.querySelector('em');
+}
+
+// Which combatant(s) an initiative roll belongs to:
+//   - rolled in a stat block in the Combat pane: that one combatant
+//   - rolled in a stat block in the Reference pane: every combatant that uses that stat block
+// Returns null if no combatant is connected to the stat block (then the pop-up gets no "Add to Combatant" button).
+function getInitiativeContext(el) {
+  const entry = el.closest('.combat-statblock-entry');
+  if (entry) {
+    const owner = combatants.find((c) => c.id === entry.dataset.combatantId);
+    return owner ? { combatantId: owner.id } : null;
+  }
+  const monster = el.closest('details[id^="monster-"]');
+  if (monster && combatants.some((c) => c.statBlockId === monster.id)) return { statBlockId: monster.id };
+  return null;
+}
+
+function updateInitiativeButton(card) {
+  const btn = card.querySelector('.roll-card-add');
+  if (!btn) return;
+  btn.textContent = card._added ? 'Added' : 'Add to Combatant';
+  btn.disabled = !!card._added;
+  btn.classList.toggle('is-added', !!card._added);
+}
+
+let rollChoiceOpen = false; // true while the "top one or all" question is on screen
+
+// The "Add to Combatant" button of an initiative pop-up. It works once per pop-up: after it has been used,
+// the button is used up, even if the pop-up is rerolled afterwards.
+async function addRollToCombatants(card) {
+  const context = card._initiativeContext;
+  if (!context || card._added) return;
+  if (rollChoiceOpen) return;
+
+  const linked = context.combatantId
+    ? combatants.filter((c) => c.id === context.combatantId)
+    : sortedCombatants().filter((c) => c.statBlockId === context.statBlockId);
+  if (linked.length === 0) {
+    showToast('No combatant is connected to this stat block any more');
+    return;
+  }
+
+  let targets;
+  if (linked.length === 1) {
+    targets = [linked[0]];
+  } else {
+    rollChoiceOpen = true;
+    let choice;
+    try {
+      choice = await showModal(
+        linked.length + ' combatants use this stat block. Give the initiative ' + card._rollTotal + ' to which of them?',
+        [
+          { label: 'Top one (' + linked[0].name + ')', value: 'top', className: 'btn-primary' },
+          { label: 'All ' + linked.length, value: 'all', className: 'btn-primary' },
+          { label: 'Cancel', value: 'cancel', className: 'btn-secondary' }
+        ]
+      );
+    } finally {
+      rollChoiceOpen = false;
+    }
+    if (choice === 'top') targets = [linked[0]];
+    else if (choice === 'all') targets = linked;
+    else return;
+  }
+
+  const ids = targets.map((c) => c.id);
+  const value = card._rollTotal; // read after the question: the pop-up may have been rerolled meanwhile
+  const live = combatants.filter((c) => ids.indexOf(c.id) !== -1);
+  card._added = true;
+  updateInitiativeButton(card);
+  if (live.length === 0) return;
+
+  const changed = live.filter((c) => c.initiative !== value);
+  if (changed.length > 0) {
+    pushUndoSnapshot();
+    changed.forEach((c) => {
+      c.initiative = value;
+    });
+    render();
+  }
+  showToast(
+    live.length === 1
+      ? live[0].name + ' has initiative ' + value + '.'
+      : live.length + ' combatants have initiative ' + value + '.'
+  );
 }
 
 // The "close all" cross is only shown while two or more roll cards are open.
@@ -4259,7 +4417,7 @@ function rollFromStatBlock(expression, sourceEl) {
     return;
   }
   const result = rollParsedExpression(parsed);
-  const source = sourceEl ? describeRollSource(sourceEl) : { who: '', what: '' };
+  const source = sourceEl ? describeRollSource(sourceEl) : { who: '', what: '', isInitiative: false };
 
   const cardsEl = document.getElementById('rollCards');
   if (!cardsEl || !syncRollDock()) {
@@ -4273,32 +4431,21 @@ function rollFromStatBlock(expression, sourceEl) {
     return;
   }
 
-  const card = document.createElement('div');
-  card.className = 'roll-card';
-  card.innerHTML =
-    '<button type="button" class="roll-card-close" aria-label="Close">\u00d7</button>' +
-    '<div class="roll-card-who"></div>' +
-    '<div class="roll-card-what"></div>' +
-    '<div class="roll-card-total"></div>' +
-    '<div class="roll-card-expr"></div>' +
-    '<div class="roll-card-rolls"></div>' +
-    '<div class="roll-card-dropped"></div>' +
-    '<div class="roll-card-actions">' +
-    '<button type="button" class="btn-secondary roll-card-reroll">Reroll</button>' +
-    '<button type="button" class="roll-card-adv" title="Reroll with advantage" aria-label="Reroll with advantage">A</button>' +
-    '<button type="button" class="roll-card-dis" title="Reroll with disadvantage" aria-label="Reroll with disadvantage">D</button>' +
-    '</div>';
-  const whoEl = card.querySelector('.roll-card-who');
-  const whatEl = card.querySelector('.roll-card-what');
-  whoEl.textContent = source.who;
-  whatEl.textContent = source.what;
-  card.title = [source.who, source.what].filter(Boolean).join(' \u00b7 ');
+  const card = createRollCard(source.who, source.what, true);
+
+  // Only an initiative roll of a stat block that has a combatant gets the "Add to Combatant" button.
+  const context = source.isInitiative ? getInitiativeContext(sourceEl) : null;
+  if (context) {
+    card._initiativeContext = context;
+    const addBtn = document.createElement('button');
+    addBtn.type = 'button';
+    addBtn.className = 'btn-primary roll-card-add';
+    addBtn.textContent = 'Add to Combatant';
+    addBtn.addEventListener('click', () => addRollToCombatants(card));
+    card.appendChild(addBtn);
+  }
   updateRollCard(card, parsed, result);
 
-  card.querySelector('.roll-card-close').addEventListener('click', () => {
-    card.remove();
-    updateRollDock();
-  });
   card.querySelector('.roll-card-reroll').addEventListener('click', () => {
     updateRollCard(card, parsed, rollWithMode(parsed, ''));
   });
@@ -4365,13 +4512,7 @@ function applyRechargeToCheckbox(target) {
 function updateRechargeCard(card, minValue, die, boxChanged) {
   const ok = die >= minValue;
   card.querySelector('.roll-card-total').textContent = die;
-  card.querySelector('.roll-card-expr').textContent = 'Recharge ' + (minValue >= 6 ? '6' : minValue + '\u20136') + ' (d6)';
-  const rollsEl = card.querySelector('.roll-card-rolls');
-  rollsEl.innerHTML = '';
-  const chip = document.createElement('span');
-  chip.className = 'roll-chip' + (ok ? ' roll-chip-max' : ' roll-chip-min');
-  chip.textContent = die;
-  rollsEl.appendChild(chip);
+  card.querySelector('.roll-card-formula').textContent = 'Recharge ' + (minValue >= 6 ? '6' : minValue + '\u20136') + ' (d6)';
   const statusEl = card.querySelector('.roll-card-status');
   statusEl.className = 'roll-card-status ' + (ok ? 'ok' : 'bad');
   statusEl.textContent = ok ? (boxChanged ? 'Recharged! Box unticked.' : 'Recharged!') : 'Not recharged.';
@@ -4397,26 +4538,9 @@ function rollRechargeFromStatBlock(minValue, sourceEl) {
     return;
   }
 
-  const card = document.createElement('div');
-  card.className = 'roll-card';
-  card.innerHTML =
-    '<button type="button" class="roll-card-close" aria-label="Close">\u00d7</button>' +
-    '<div class="roll-card-who"></div>' +
-    '<div class="roll-card-what"></div>' +
-    '<div class="roll-card-total"></div>' +
-    '<div class="roll-card-expr"></div>' +
-    '<div class="roll-card-rolls"></div>' +
-    '<div class="roll-card-status"></div>' +
-    '<div class="roll-card-actions"><button type="button" class="btn-secondary roll-card-reroll">Reroll</button></div>';
-  card.querySelector('.roll-card-who').textContent = who;
-  card.querySelector('.roll-card-what').textContent = what;
-  card.title = [who, what].filter(Boolean).join(' \u00b7 ');
+  const card = createRollCard(who, what, false);
   updateRechargeCard(card, minValue, die, boxChanged);
 
-  card.querySelector('.roll-card-close').addEventListener('click', () => {
-    card.remove();
-    updateRollDock();
-  });
   card.querySelector('.roll-card-reroll').addEventListener('click', () => {
     die = rollDie(6);
     boxChanged = die >= minValue ? applyRechargeToCheckbox(findRechargeTargetFor(sourceEl)) : false;
@@ -4529,6 +4653,141 @@ async function openDamagePrompt(id) {
   const amount = await showDamagePrompt(combatant);
   if (amount === null) return;
   applyDamageOrHealing(combatant, amount);
+}
+
+// ---- INITIATIVE POP-UP (click the initiative field of a combatant that has a stat block) ----
+// Roll it (d20 + the Initiative modifier of the stat block), roll with advantage, roll with disadvantage,
+// or type a number and press "Add manually". The result goes to that one combatant.
+
+function combatantHasStatBlock(combatant) {
+  return !!(combatant && combatant.statBlockId && lazyEntryHtml.has(combatant.statBlockId));
+}
+
+function getCombatantInitiativeModifier(combatant) {
+  const html = lazyEntryHtml.get(combatant.statBlockId);
+  if (!html) return 0;
+  const holder = document.createElement('div');
+  holder.innerHTML = html;
+  return readInitiativeModifier(holder.querySelector('.stat-block'));
+}
+
+// Resolves with { mode: 'normal' | 'advantage' | 'disadvantage' } or { mode: 'manual', value }, or null if cancelled.
+function showInitiativePrompt(combatant) {
+  return new Promise((resolve) => {
+    const overlay = document.getElementById('modalOverlay');
+    const messageEl = document.getElementById('modalMessage');
+    const buttonsEl = document.getElementById('modalButtons');
+
+    messageEl.textContent = 'Initiative for ' + combatant.name;
+    buttonsEl.innerHTML = '';
+
+    const panel = document.createElement('div');
+    panel.className = 'init-prompt';
+
+    const rollRow = document.createElement('div');
+    rollRow.className = 'init-prompt-rolls';
+    [
+      { label: 'Roll', mode: 'normal', className: 'btn-primary' },
+      { label: 'Advantage', mode: 'advantage', className: 'btn-secondary' },
+      { label: 'Disadvantage', mode: 'disadvantage', className: 'btn-secondary' }
+    ].forEach((info) => {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = info.className;
+      btn.textContent = info.label;
+      btn.addEventListener('click', () => finish({ mode: info.mode }));
+      rollRow.appendChild(btn);
+    });
+
+    const manualRow = document.createElement('div');
+    manualRow.className = 'init-prompt-manual';
+    const input = document.createElement('input');
+    input.type = 'number';
+    input.step = 'any';
+    input.value = String(combatant.initiative);
+    input.setAttribute('aria-label', 'Initiative');
+    const manualBtn = document.createElement('button');
+    manualBtn.type = 'button';
+    manualBtn.className = 'btn-primary';
+    manualBtn.textContent = 'Add manually';
+    manualRow.appendChild(input);
+    manualRow.appendChild(manualBtn);
+
+    panel.appendChild(rollRow);
+    panel.appendChild(manualRow);
+    messageEl.insertAdjacentElement('afterend', panel);
+
+    const finish = (result) => {
+      panel.remove();
+      overlay.classList.add('hidden');
+      resolve(result);
+    };
+    const submitManual = () => {
+      const value = parseFloat(input.value);
+      if (isNaN(value)) {
+        showToast('Enter a number');
+        input.focus();
+        return;
+      }
+      finish({ mode: 'manual', value: value });
+    };
+
+    manualBtn.addEventListener('click', submitManual);
+    input.addEventListener('keydown', (e) => {
+      if (e.key === 'Enter') {
+        e.preventDefault();
+        submitManual();
+      } else if (e.key === 'Escape') {
+        e.preventDefault();
+        finish(null);
+      }
+    });
+
+    const cancelBtn = document.createElement('button');
+    cancelBtn.type = 'button';
+    cancelBtn.textContent = 'Cancel';
+    cancelBtn.className = 'btn-secondary';
+    cancelBtn.addEventListener('click', () => finish(null));
+    buttonsEl.appendChild(cancelBtn);
+
+    overlay.classList.remove('hidden');
+    input.focus();
+    input.select();
+  });
+}
+
+async function openInitiativePrompt(id) {
+  const asked = combatants.find((c) => c.id === id);
+  if (!asked) return;
+  const choice = await showInitiativePrompt(asked);
+  if (!choice) return;
+
+  const combatant = combatants.find((c) => c.id === id);
+  if (!combatant) return;
+
+  if (choice.mode === 'manual') {
+    if (choice.value === combatant.initiative) return;
+    pushUndoSnapshot();
+    combatant.initiative = choice.value;
+    render();
+    showToast(combatant.name + ' has initiative ' + choice.value + '.');
+    return;
+  }
+
+  const modifier = getCombatantInitiativeModifier(combatant);
+  const roll = rollInitiativeD20(choice.mode);
+  const total = roll.die + modifier;
+
+  pushUndoSnapshot();
+  combatant.initiative = total;
+  render();
+
+  let rollText;
+  if (choice.mode === 'advantage') rollText = 'advantage: ' + roll.rolls.join(', ') + ' \u2192 ' + roll.die;
+  else if (choice.mode === 'disadvantage') rollText = 'disadvantage: ' + roll.rolls.join(', ') + ' \u2192 ' + roll.die;
+  else rollText = 'd20: ' + roll.die;
+  const modText = modifier === 0 ? '' : modifier > 0 ? ' + ' + modifier : ' - ' + Math.abs(modifier);
+  showToast(combatant.name + ' has initiative ' + total + ' (' + rollText + modText + ')', 4000);
 }
 
 // ---- REFERENCE POP-UPS IN THE COMBAT PANE ----
@@ -7700,6 +7959,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const hpBtn = e.target.closest('.row-hp-btn');
     if (hpBtn) {
       openDamagePrompt(hpBtn.dataset.id);
+      return;
+    }
+
+    // Clicking the initiative field of a combatant that has a stat block opens the roll / manual pop-up.
+    const iniField = e.target.closest('.row-ini');
+    if (iniField) {
+      const iniCombatant = combatants.find((c) => c.id === iniField.dataset.id);
+      if (combatantHasStatBlock(iniCombatant)) {
+        e.preventDefault();
+        iniField.blur();
+        openInitiativePrompt(iniCombatant.id);
+      }
       return;
     }
 

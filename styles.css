@@ -1482,17 +1482,9 @@ input.row-ini {
 .counter-head {
     display: flex;
     align-items: center;
-    justify-content: space-between;
+    justify-content: flex-end;
     gap: 8px;
     margin-bottom: 6px;
-}
-
-.counter-title {
-    font-family: var(--font-display);
-    font-size: 0.74rem;
-    text-transform: uppercase;
-    letter-spacing: 0.03em;
-    color: var(--text-muted);
 }
 
 .counter-reset-btn {
@@ -1555,13 +1547,13 @@ input.row-ini {
     border-radius: 2px;
 }
 
-/* ===== DICE ROLL POP-UPS (small squares floating over the Combat pane) ===== */
+/* ===== DICE ROLL POP-UPS (small squares pinned to the very top of the page, over the top bar) ===== */
 
 .roll-dock {
     position: fixed;
-    top: calc(var(--header-h) + 8px);
+    top: 8px;
     left: 8px;
-    z-index: 44;
+    z-index: 65;
     display: flex;
     flex-direction: column;
     align-items: flex-start;
@@ -1575,11 +1567,6 @@ input.row-ini {
     flex-wrap: wrap;
     align-items: flex-start;
     gap: 8px;
-}
-
-/* While a pane is maximized the top bar is hidden, so the pop-ups move up to the very top. */
-body.pane-maximized .roll-dock {
-    top: 8px;
 }
 
 .roll-dock-clear {
@@ -1600,9 +1587,8 @@ body.pane-maximized .roll-dock {
 
 .roll-card {
     pointer-events: auto;
-    position: relative;
     width: 150px;
-    padding: 10px 10px 8px;
+    padding: 3px 8px 7px;
     background: var(--surface);
     border: 1px solid var(--gold);
     border-radius: var(--radius);
@@ -1610,48 +1596,90 @@ body.pane-maximized .roll-dock {
     text-align: center;
 }
 
-.roll-card-close {
-    position: absolute;
-    top: 3px;
-    right: 5px;
+/* Top row: reroll icon, green A, red D, and the X, all small symbols. */
+.roll-card-bar {
+    display: flex;
+    align-items: center;
+    justify-content: flex-end;
+    gap: 2px;
+    height: 20px;
+    margin: 0 -4px 1px 0;
+}
+
+.roll-card-icon {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    min-width: 16px;
+    height: 18px;
+    padding: 0 2px;
     background: none;
     border: none;
+    border-radius: 4px;
     color: var(--text-muted);
-    font-size: 1rem;
+    font-size: 0.8rem;
+    font-weight: 800;
     line-height: 1;
-    padding: 0 2px;
+}
+
+.roll-card-icon:hover {
+    color: var(--gold-bright);
+}
+
+.roll-card-icon svg {
+    width: 13px;
+    height: 13px;
+    display: block;
+}
+
+/* A = reroll with advantage (green), D = reroll with disadvantage (red) */
+.roll-card-adv {
+    color: #39e75f;
+}
+
+.roll-card-adv:hover {
+    color: #7dff9a;
+}
+
+.roll-card-dis {
+    color: #ff4136;
+}
+
+.roll-card-dis:hover {
+    color: #ff7a72;
+}
+
+.roll-card-close {
+    font-size: 1rem;
+    font-weight: 400;
 }
 
 .roll-card-close:hover {
     color: var(--danger);
 }
 
-/* Who made the roll and what it was: deliberately tiny. */
-.roll-card-who,
-.roll-card-what {
-    padding: 0 12px;
-    font-size: 0.58rem;
+/* Who made the roll and what it was, on one line: "Living Cloudkill Initiative". */
+.roll-card-title {
+    margin-bottom: 3px;
+    font-size: 0.62rem;
     line-height: 1.25;
     overflow: hidden;
-}
-
-.roll-card-who {
-    color: var(--text-muted);
-    white-space: nowrap;
-    text-overflow: ellipsis;
-}
-
-.roll-card-what {
-    margin-bottom: 4px;
-    color: var(--text);
+    overflow-wrap: anywhere;
     display: -webkit-box;
     -webkit-line-clamp: 2;
     -webkit-box-orient: vertical;
 }
 
-.roll-card-who:empty,
-.roll-card-what:empty {
+.roll-card-title:empty {
     display: none;
+}
+
+.roll-card-who {
+    color: var(--text-muted);
+}
+
+.roll-card-what {
+    color: var(--text);
 }
 
 .next-combatant-btn {
@@ -1668,105 +1696,97 @@ body.pane-maximized .roll-dock {
     line-height: 1.1;
 }
 
-.roll-card-expr {
+/* The sum on one line: "1d20 + 2 = 9 + 2 = 11" */
+.roll-card-formula {
     margin-top: 2px;
     font-size: 0.68rem;
+    line-height: 1.3;
     color: var(--text-muted);
+    overflow-wrap: anywhere;
 }
 
-.roll-card-rolls {
-    margin-top: 5px;
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    font-family: var(--font-mono);
-    font-size: 0.78rem;
+.roll-card-formula:empty {
+    display: none;
 }
 
-.roll-chip {
-    min-width: 1.4em;
-    padding: 1px 4px;
-    border: 1px solid var(--border);
-    border-radius: 4px;
-    background: var(--surface-2);
-}
-
-.roll-chip.roll-chip-max {
+.roll-num-max {
     color: #39e75f;
-    border-color: #39e75f;
     font-weight: 700;
 }
 
-.roll-chip.roll-chip-min {
+.roll-num-min {
     color: #ff4136;
-    border-color: #ff4136;
     font-weight: 700;
-}
-
-.roll-card-actions {
-    display: flex;
-    gap: 4px;
-    margin-top: 7px;
-}
-
-.roll-card-reroll {
-    flex: 1 1 auto;
-    min-width: 0;
-    padding: 4px 8px;
-    font-size: 0.7rem;
-}
-
-/* A = reroll with advantage (green), D = reroll with disadvantage (red) */
-.roll-card-adv,
-.roll-card-dis {
-    flex: 0 0 28px;
-    padding: 4px 0;
-    border: none;
-    border-radius: 6px;
-    font-size: 0.72rem;
-    font-weight: 700;
-    color: #fff;
-}
-
-.roll-card-adv {
-    background: #2e9e48;
-}
-
-.roll-card-adv:hover {
-    background: #38b856;
-}
-
-.roll-card-dis {
-    background: #c0392b;
-}
-
-.roll-card-dis:hover {
-    background: #d6473a;
 }
 
 /* The roll that was thrown away by advantage / disadvantage */
 .roll-card-dropped {
-    display: flex;
-    flex-wrap: wrap;
-    align-items: center;
-    justify-content: center;
-    gap: 4px;
-    margin-top: 4px;
-    font-family: var(--font-mono);
-    font-size: 0.7rem;
-    opacity: 0.6;
+    margin-top: 3px;
+    font-size: 0.62rem;
+    line-height: 1.3;
+    color: var(--text-muted);
+    opacity: 0.75;
+    overflow-wrap: anywhere;
 }
 
 .roll-card-dropped:empty {
     display: none;
 }
 
-.roll-card-dropped-label {
-    font-family: var(--font-body);
-    font-size: 0.62rem;
-    color: var(--text-muted);
+/* "Add to Combatant" (initiative pop-ups only) */
+.roll-card-add {
+    width: 100%;
+    margin-top: 6px;
+    padding: 3px 6px;
+    font-size: 0.66rem;
+}
+
+.roll-card-add.is-added,
+.roll-card-add.is-added:hover {
+    background: transparent;
+    color: var(--success);
+    border: 1px solid var(--success);
+    cursor: default;
+}
+
+/* ===== INITIATIVE POP-UP (click the initiative field of a combatant that has a stat block) ===== */
+
+.init-prompt {
+    display: flex;
+    flex-direction: column;
+    gap: 10px;
+    margin-bottom: 14px;
+}
+
+.init-prompt-rolls {
+    display: flex;
+    gap: 6px;
+}
+
+.init-prompt-rolls button {
+    flex: 1 1 0;
+    min-width: 0;
+    padding: 7px 4px;
+    font-size: 0.74rem;
+}
+
+.init-prompt-manual {
+    display: flex;
+    align-items: center;
+    gap: 6px;
+}
+
+.init-prompt-manual input {
+    flex: 1 1 auto;
+    min-width: 0;
+    font-family: var(--font-mono);
+    font-size: 0.85rem;
+}
+
+.init-prompt-manual button {
+    flex-shrink: 0;
+    padding: 7px 10px;
+    font-size: 0.74rem;
 }
 
 /* ===== REFERENCE POP-UPS (shown under the stat block when the Reference pane is hidden) ===== */
