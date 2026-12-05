@@ -152,7 +152,15 @@
               </div>
 
               <div class="sub-panel">
-                <h3>Turn order</h3>
+                <div class="turn-order-head">
+                  <h3>Turn order</h3>
+                  <div class="reroll-controls">
+                    <button id="rerollAllBtn" class="btn-secondary reroll-all-btn" type="button">Reroll all initiative</button>
+                    <label class="mob-check"><input type="checkbox" id="rerollAdvCheck" /> Advantage</label>
+                    <label class="mob-check"><input type="checkbox" id="rerollDisCheck" /> Disadvantage</label>
+                    <label class="mob-check"><input type="checkbox" id="rerollSpreadCheck" /> Spread</label>
+                  </div>
+                </div>
                 <div id="trackerHead" class="tracker-head hidden" aria-hidden="true">
                   <span>Init</span>
                   <span>Name</span>

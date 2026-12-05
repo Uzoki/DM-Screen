@@ -61,6 +61,7 @@ body {
 
 .app-header {
     display: flex;
+    min-height: var(--roll-strip, 0px);
     align-items: center;
     justify-content: space-between;
     gap: 12px;
@@ -448,8 +449,8 @@ body {
     /* While a pane is maximized the top bar is hidden, so the panes get
        its space as well. */
     body.pane-maximized .columns-wrap {
-        height: calc(100vh - var(--page-pad-top) - var(--page-pad-bottom));
-        height: calc(100dvh - var(--page-pad-top) - var(--page-pad-bottom));
+        height: calc(100vh - var(--page-pad-top) - var(--page-pad-bottom) - var(--roll-strip, 0px));
+        height: calc(100dvh - var(--page-pad-top) - var(--page-pad-bottom) - var(--roll-strip, 0px));
     }
 
     /* Both panes START at exactly half of the row: half of the width,
@@ -580,6 +581,10 @@ body.pane-maximized .app-header {
     display: none;
 }
 
+body.pane-maximized .app {
+    padding-top: var(--roll-strip, 0px);
+}
+
 section {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -672,6 +677,33 @@ b {
     letter-spacing: 0.03em;
     color: var(--text-muted);
     margin: 0 0 6px;
+}
+
+.turn-order-head {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px 12px;
+    margin-bottom: 6px;
+}
+
+.turn-order-head h3 {
+    margin: 0;
+}
+
+.reroll-controls {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px 12px;
+    margin-left: auto;
+}
+
+.reroll-all-btn {
+    padding: 5px 10px;
+    font-size: 0.72rem;
+    white-space: nowrap;
 }
 
 .add-form {
@@ -802,6 +834,12 @@ button {
     border-color: var(--gold-bright);
     box-shadow: 0 0 0 2px var(--gold-bright) inset;
     background: #33291a;
+}
+
+.tracker-row.selected.swapping {
+    border-color: #4aa3ff;
+    box-shadow: 0 0 0 2px #4aa3ff inset;
+    background: #1b2735;
 }
 
 .tracker-row.row-hidden {
@@ -1555,7 +1593,7 @@ input.row-ini {
     left: 8px;
     z-index: 65;
     display: flex;
-    flex-direction: column;
+    flex-direction: column-reverse;
     align-items: flex-start;
     gap: 6px;
     max-width: calc(100vw - 16px);
@@ -1717,20 +1755,6 @@ input.row-ini {
 .roll-num-min {
     color: #ff4136;
     font-weight: 700;
-}
-
-/* The roll that was thrown away by advantage / disadvantage */
-.roll-card-dropped {
-    margin-top: 3px;
-    font-size: 0.62rem;
-    line-height: 1.3;
-    color: var(--text-muted);
-    opacity: 0.75;
-    overflow-wrap: anywhere;
-}
-
-.roll-card-dropped:empty {
-    display: none;
 }
 
 /* "Add to Combatant" (initiative pop-ups only) */

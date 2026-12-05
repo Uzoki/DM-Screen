@@ -13,7 +13,8 @@
 let combatants = [];        // list of { id, name, initiative, isHidden }
 let round = 1;               // current round number, controlled by the +/- buttons
 let idCounter = 0;           // used to give each combatant a unique id
-let selectedIds = new Set(); // ids of the combatant(s) currently highlighted for swapping
+let selectedIds = new Set(); // id of the one selected combatant (never more than one)
+let swapMode = false;       // true after Swap was pressed: the next combatant clicked is the one to swap with
 let playerProfiles = {};    // remembered AC/HP of manually added combatants, by lowercase name: { gronja: { ac: 17, hp: 45 } }
 let undoStack = [];          // snapshots of "combatants" taken right before each change
 let suspendSaving = false;   // set while a backup is being restored, so nothing overwrites the restored data
@@ -58,6 +59,7 @@ function undoLast() {
   }
   combatants = undoStack.pop();
   selectedIds = new Set();
+  swapMode = false;
   render();
   showToast('Undid last change');
 }
@@ -199,6 +201,7 @@ function escapeHtml(str) {
 function render() {
   // If a selected combatant was removed, drop it from the selection too.
   selectedIds = new Set([...selectedIds].filter((id) => combatants.some((c) => c.id === id)));
+  if (selectedIds.size === 0) swapMode = false;
 
   const list = document.getElementById('trackerList');
   const sorted = sortedCombatants();
@@ -210,7 +213,7 @@ function render() {
     const showDown = i < sorted.length - 1 && sorted[i + 1].initiative === c.initiative;
 
     const li = document.createElement('li');
-    li.className = 'tracker-row' + (selectedIds.has(c.id) ? ' selected' : '') + (c.isHidden ? ' row-hidden' : '');
+    li.className = 'tracker-row' + (selectedIds.has(c.id) ? ' selected' + (swapMode ? ' swapping' : '') : '') + (c.isHidden ? ' row-hidden' : '');
     li.dataset.id = c.id;
     li.innerHTML = `
       <input class="row-ini" type="number" value="${escapeHtml(c.initiative)}" data-id="${c.id}" />
@@ -233,7 +236,7 @@ function render() {
     list.appendChild(li);
   });
 
-  document.getElementById('swapBtn').classList.toggle('hidden', selectedIds.size !== 2);
+  document.getElementById('swapBtn').classList.toggle('hidden', selectedIds.size !== 1);
 
   const trackerHead = document.getElementById('trackerHead');
   if (trackerHead) trackerHead.classList.toggle('hidden', sorted.length === 0);
@@ -283,6 +286,7 @@ async function clearAll() {
   pushUndoSnapshot();
   combatants = [];
   selectedIds = new Set();
+  swapMode = false;
   document.getElementById('dumpInput').value = '';
   render();
 }
@@ -344,20 +348,22 @@ function copyList() {
     .catch(() => showToast('Could not copy — try selecting the text manually'));
 }
 
-// Clicking a row (anywhere except the editable name/initiative fields,
-// the tie-arrows, the eye button, or the remove button) toggles whether
-// it's selected. Once exactly two rows are selected, the Swap button
-// appears.
+// Clicking a row (anywhere except the editable name/initiative fields, the tie-arrows, the eye button, or the
+// remove button) selects it; only one combatant can be selected at a time, and clicking the selected one
+// unselects it. After the Swap button was pressed (swap mode), clicking another combatant swaps the initiative
+// of the two, and clicking the selected combatant cancels the swap.
 function toggleSelect(id) {
-  if (selectedIds.has(id)) {
-    selectedIds.delete(id);
-  } else {
-    if (selectedIds.size >= 2) {
-      // Two are already selected: the one that was selected first is dropped.
-      selectedIds.delete(selectedIds.values().next().value);
+  if (swapMode) {
+    const sourceId = selectedIds.values().next().value;
+    if (id === sourceId) {
+      swapMode = false;
+      render();
+      return;
     }
-    selectedIds.add(id);
+    swapInitiative(sourceId, id);
+    return;
   }
+  selectedIds = selectedIds.has(id) ? new Set() : new Set([id]);
   render();
 }
 
@@ -368,6 +374,7 @@ function toggleSelect(id) {
 // at the very bottom is the current one goes back to the top of the list and
 // adds one to the round counter.
 function selectNextCombatant() {
+  swapMode = false; // pressing it cancels a swap
   const sorted = sortedCombatants();
   if (sorted.length === 0) {
     showToast('There are no combatants yet');
@@ -392,12 +399,23 @@ function selectNextCombatant() {
   render();
 }
 
+// The Swap button: with a combatant selected, turns swap mode on (the selected combatant gets a blue outline);
+// pressing it again turns swap mode off.
 function swapSelected() {
-  const ids = [...selectedIds];
-  if (ids.length !== 2) return;
-  const first = combatants.find((c) => c.id === ids[0]);
-  const second = combatants.find((c) => c.id === ids[1]);
-  if (!first || !second) return;
+  if (selectedIds.size !== 1) return;
+  swapMode = !swapMode;
+  render();
+}
+
+// Swaps the initiative of two combatants. Nobody stays selected afterwards.
+function swapInitiative(idA, idB) {
+  const first = combatants.find((c) => c.id === idA);
+  const second = combatants.find((c) => c.id === idB);
+  swapMode = false;
+  if (!first || !second) {
+    render();
+    return;
+  }
 
   pushUndoSnapshot();
   const temp = first.initiative;
@@ -2635,6 +2653,7 @@ function renderCombatStatBlocks() {
 
   body.innerHTML = entries.map(buildCombatStatBlockEntryHtml).join('');
   enrichStatBlocks(body);
+  enrichCounterLabels(body);
   panel.classList.remove('hidden');
 }
 
@@ -2710,7 +2729,7 @@ function buildCounterPanelHtml(c) {
       )
       .join('');
     rows +=
-      '<div class="counter-row"><span class="counter-label">' + escapeHtml(g.label) +
+      '<div class="counter-row" data-kind="' + escapeHtml(g.kind) + '"><span class="counter-label">' + escapeHtml(g.label) +
       (g.tag ? ' <span class="counter-tag">' + escapeHtml(g.tag) + '</span>' : '') +
       '</span><span class="counter-boxes">' + boxes + '</span></div>';
   });
@@ -2721,6 +2740,25 @@ function buildCounterPanelHtml(c) {
     rows +
     '</div>'
   );
+}
+
+// The spell names in the labels of the spell rows of the ability-use checkboxes ("Dimension Door" of
+// "Dimension Door 1/Day") lead to the spell, like the spell names in the stat block itself.
+function enrichCounterLabels(root) {
+  const index = getStatRefIndex();
+  if (!index.spellRegexSource) return;
+  const spellIndex = { targets: index.targets, regexSource: index.spellRegexSource };
+  root.querySelectorAll('.counter-row[data-kind="spell"] .counter-label').forEach((labelEl) => {
+    const walker = document.createTreeWalker(labelEl, NodeFilter.SHOW_TEXT);
+    const nodes = [];
+    let node;
+    while ((node = walker.nextNode())) nodes.push(node);
+    nodes.forEach((n) => {
+      if (!n.nodeValue || !n.nodeValue.trim()) return;
+      if (n.parentElement && n.parentElement.closest('.counter-tag, .stat-click')) return;
+      enrichTextNode(n, spellIndex, false, true);
+    });
+  });
 }
 
 // Pressing "Next combatant" gives that combatant its reaction back.
@@ -3929,7 +3967,10 @@ function getStatRefIndex() {
 
   const names = Array.from(targets.keys()).sort((a, b) => b.length - a.length);
   const regexSource = names.length > 0 ? '\\b(' + names.map(escapeRegex).join('|') + ')\\b' : null;
-  statRefIndex = { targets: targets, regexSource: regexSource };
+  // The same index, but with the spells only (used for the labels of the ability-use checkboxes).
+  const spellNames = names.filter((name) => String(targets.get(name)).indexOf('spell-') === 0);
+  const spellRegexSource = spellNames.length > 0 ? '\\b(' + spellNames.map(escapeRegex).join('|') + ')\\b' : null;
+  statRefIndex = { targets: targets, regexSource: regexSource, spellRegexSource: spellRegexSource };
   return statRefIndex;
 }
 
@@ -3965,14 +4006,14 @@ function formatRollModifier(modifier) {
 
 // Finds the dice, spell names and condition names inside one piece of text
 // and wraps each in a clickable <span class="stat-click ...">.
-function enrichTextNode(node, refIndex, diceOnly) {
+function enrichTextNode(node, refIndex, diceOnly, refsOnly) {
   const text = node.nodeValue;
   const norm = text.replace(/\u2019/g, "'"); // same length as text, so positions line up
   const found = [];
   let m;
 
   const diceRe = new RegExp(diceOnly ? SPELL_DICE_SOURCE : STAT_DICE_SOURCE, 'gi');
-  while ((m = diceRe.exec(norm)) !== null) {
+  while (!refsOnly && (m = diceRe.exec(norm)) !== null) {
     const first = m[0].charAt(0);
     const startsWithDie = /[0-9dD]/.test(first);
     const prev = m.index > 0 ? norm.charAt(m.index - 1) : '';
@@ -3981,7 +4022,7 @@ function enrichTextNode(node, refIndex, diceOnly) {
     found.push({ start: m.index, end: m.index + m[0].length, kind: 'roll', value: m[0] });
   }
 
-  if (!diceOnly) {
+  if (!diceOnly && !refsOnly) {
     // "Recharge 6" and "Recharge 4-6" (any kind of dash) are NOT dice modifiers: they roll a d6.
     const rechargeRe = /\bRecharge\s+([1-6])(?:\s*[-\u2013\u2014\u2212]\s*([1-6]))?(?![0-9])/gi;
     while ((m = rechargeRe.exec(norm)) !== null) {
@@ -4129,13 +4170,7 @@ function updateRollCard(card, parsed, result) {
   card._rollTotal = result.total;
   card.querySelector('.roll-card-total').textContent = result.total;
   renderRollFormula(card.querySelector('.roll-card-formula'), parsed, result.rolls, result.total);
-
-  const droppedEl = card.querySelector('.roll-card-dropped');
-  droppedEl.innerHTML = '';
-  if (result.dropped) {
-    droppedEl.appendChild(document.createTextNode((result.mode === 'advantage' ? 'Advantage' : 'Disadvantage') + ', discarded '));
-    appendRollSum(droppedEl, parsed, result.dropped.rolls, result.dropped.total);
-  }
+  updateRollStrip();
 }
 
 // How many roll pop-ups fit side by side across the screen (always at least 4). When the window gets
@@ -4186,7 +4221,7 @@ function setRollCardTitle(card, who, what) {
 }
 
 // Builds an empty pop-up: a top row with the small icons (reroll, A, D, X), then the title, the total,
-// the sum, the discarded roll and the status line.
+// the sum and the status line.
 function createRollCard(who, what, withAdvantage) {
   const card = document.createElement('div');
   card.className = 'roll-card';
@@ -4202,7 +4237,6 @@ function createRollCard(who, what, withAdvantage) {
     '<div class="roll-card-title"></div>' +
     '<div class="roll-card-total"></div>' +
     '<div class="roll-card-formula"></div>' +
-    '<div class="roll-card-dropped"></div>' +
     '<div class="roll-card-status"></div>';
   setRollCardTitle(card, who, what);
   card.querySelector('.roll-card-close').addEventListener('click', () => {
@@ -4302,27 +4336,29 @@ function getRollDescription(el, expression) {
 
 function describeRollSource(el) {
   const what = getRollDescription(el, el.dataset.roll || '');
-  return { who: getRollOwnerName(el), what: what, isInitiative: isInitiativeRoll(el, what) };
+  return { who: getRollOwnerName(el), what: what, kind: rollTargetKind(el, what) };
 }
 
-// True only for the roll of the "Initiative" line of a stat block (not an ability or a trait that happens
-// to have that name).
-function isInitiativeRoll(el, what) {
-  if (what !== 'Initiative') return false;
+// "initiative" for the roll of the Initiative line of a stat block, "maxhp" for the dice of its HP line, and
+// null for every other roll (an ability that happens to have such a name, an attack, a saving throw, ...).
+function rollTargetKind(el, what) {
+  const label = what === 'Initiative' ? 'Initiative' : what === 'Hit points' ? 'HP' : '';
+  if (!label) return null;
   const block = el.closest('p, li');
-  if (!block) return false;
+  if (!block) return null;
   let strong = null;
   block.querySelectorAll('strong').forEach((s) => {
     if (s.compareDocumentPosition(el) & Node.DOCUMENT_POSITION_FOLLOWING) strong = s;
   });
-  return !!strong && strong.textContent.trim() === 'Initiative' && !strong.querySelector('em');
+  if (!strong || strong.textContent.trim() !== label || strong.querySelector('em')) return null;
+  return label === 'Initiative' ? 'initiative' : 'maxhp';
 }
 
-// Which combatant(s) an initiative roll belongs to:
+// Which combatant(s) such a roll belongs to:
 //   - rolled in a stat block in the Combat pane: that one combatant
 //   - rolled in a stat block in the Reference pane: every combatant that uses that stat block
 // Returns null if no combatant is connected to the stat block (then the pop-up gets no "Add to Combatant" button).
-function getInitiativeContext(el) {
+function getRollTargetContext(el) {
   const entry = el.closest('.combat-statblock-entry');
   if (entry) {
     const owner = combatants.find((c) => c.id === entry.dataset.combatantId);
@@ -4343,12 +4379,14 @@ function updateInitiativeButton(card) {
 
 let rollChoiceOpen = false; // true while the "top one or all" question is on screen
 
-// The "Add to Combatant" button of an initiative pop-up. It works once per pop-up: after it has been used,
-// the button is used up, even if the pop-up is rerolled afterwards.
+// The "Add to Combatant" button of an initiative or max HP pop-up. It works once per pop-up: after it has been
+// used, the button is used up, even if the pop-up is rerolled afterwards.
 async function addRollToCombatants(card) {
-  const context = card._initiativeContext;
-  if (!context || card._added) return;
+  const context = card._targetContext;
+  const kind = card._targetKind;
+  if (!context || !kind || card._added) return;
   if (rollChoiceOpen) return;
+  const noun = kind === 'maxhp' ? 'max HP' : 'initiative';
 
   const linked = context.combatantId
     ? combatants.filter((c) => c.id === context.combatantId)
@@ -4366,7 +4404,7 @@ async function addRollToCombatants(card) {
     let choice;
     try {
       choice = await showModal(
-        linked.length + ' combatants use this stat block. Give the initiative ' + card._rollTotal + ' to which of them?',
+        linked.length + ' combatants use this stat block. Give the ' + noun + ' ' + card._rollTotal + ' to which of them?',
         [
           { label: 'Top one (' + linked[0].name + ')', value: 'top', className: 'btn-primary' },
           { label: 'All ' + linked.length, value: 'all', className: 'btn-primary' },
@@ -4382,24 +4420,26 @@ async function addRollToCombatants(card) {
   }
 
   const ids = targets.map((c) => c.id);
-  const value = card._rollTotal; // read after the question: the pop-up may have been rerolled meanwhile
+  const value = kind === 'maxhp' ? Math.max(1, card._rollTotal) : card._rollTotal; // read after the question: the pop-up may have been rerolled meanwhile
   const live = combatants.filter((c) => ids.indexOf(c.id) !== -1);
   card._added = true;
   updateInitiativeButton(card);
   if (live.length === 0) return;
 
-  const changed = live.filter((c) => c.initiative !== value);
+  const changed = live.filter((c) => (kind === 'maxhp' ? c.maxHp : c.initiative) !== value);
   if (changed.length > 0) {
     pushUndoSnapshot();
     changed.forEach((c) => {
-      c.initiative = value;
+      if (kind === 'maxhp') setCombatantMaxHp(c, value);
+      else c.initiative = value;
     });
     render();
   }
+  const what = kind === 'maxhp' ? 'max HP' : 'initiative';
   showToast(
     live.length === 1
-      ? live[0].name + ' has initiative ' + value + '.'
-      : live.length + ' combatants have initiative ' + value + '.'
+      ? live[0].name + ' has ' + what + ' ' + value + '.'
+      : live.length + ' combatants have ' + what + ' ' + value + '.'
   );
 }
 
@@ -4408,6 +4448,17 @@ function updateRollDock() {
   const cardsEl = document.getElementById('rollCards');
   const clearBtn = document.getElementById('rollDockClearAll');
   if (cardsEl && clearBtn) clearBtn.classList.toggle('hidden', cardsEl.children.length < 2);
+  updateRollStrip();
+}
+
+// The top bar grows to the height of the tallest open roll pop-up (so the pop-ups sit entirely inside it) and
+// goes back to its normal height when they are all closed. --roll-strip is that height. While a pane is
+// maximized the top bar is hidden, so the page content is moved down by the same amount instead.
+function updateRollStrip() {
+  const cardsEl = document.getElementById('rollCards');
+  let strip = 0;
+  if (cardsEl && cardsEl.children.length > 0) strip = Math.ceil(cardsEl.getBoundingClientRect().height) + 16;
+  document.documentElement.style.setProperty('--roll-strip', strip + 'px');
 }
 
 function rollFromStatBlock(expression, sourceEl) {
@@ -4417,7 +4468,7 @@ function rollFromStatBlock(expression, sourceEl) {
     return;
   }
   const result = rollParsedExpression(parsed);
-  const source = sourceEl ? describeRollSource(sourceEl) : { who: '', what: '', isInitiative: false };
+  const source = sourceEl ? describeRollSource(sourceEl) : { who: '', what: '', kind: null };
 
   const cardsEl = document.getElementById('rollCards');
   if (!cardsEl || !syncRollDock()) {
@@ -4433,10 +4484,12 @@ function rollFromStatBlock(expression, sourceEl) {
 
   const card = createRollCard(source.who, source.what, true);
 
-  // Only an initiative roll of a stat block that has a combatant gets the "Add to Combatant" button.
-  const context = source.isInitiative ? getInitiativeContext(sourceEl) : null;
+  // Only the roll of an Initiative line or an HP line of a stat block that has a combatant gets the
+  // "Add to Combatant" button.
+  const context = source.kind ? getRollTargetContext(sourceEl) : null;
   if (context) {
-    card._initiativeContext = context;
+    card._targetContext = context;
+    card._targetKind = source.kind;
     const addBtn = document.createElement('button');
     addBtn.type = 'button';
     addBtn.className = 'btn-primary roll-card-add';
@@ -4516,6 +4569,7 @@ function updateRechargeCard(card, minValue, die, boxChanged) {
   const statusEl = card.querySelector('.roll-card-status');
   statusEl.className = 'roll-card-status ' + (ok ? 'ok' : 'bad');
   statusEl.textContent = ok ? (boxChanged ? 'Recharged! Box unticked.' : 'Recharged!') : 'Not recharged.';
+  updateRollStrip();
 }
 
 function rollRechargeFromStatBlock(minValue, sourceEl) {
@@ -4655,9 +4709,9 @@ async function openDamagePrompt(id) {
   applyDamageOrHealing(combatant, amount);
 }
 
-// ---- INITIATIVE POP-UP (click the initiative field of a combatant that has a stat block) ----
-// Roll it (d20 + the Initiative modifier of the stat block), roll with advantage, roll with disadvantage,
-// or type a number and press "Add manually". The result goes to that one combatant.
+// ---- INITIATIVE AND MAX HP POP-UPS (click the initiative or max HP field of a combatant that has a stat block) ----
+// Roll it (the d20 + the Initiative modifier, or the HP dice of the stat block), roll with advantage, roll with
+// disadvantage, or type a number and press "Add manually". The result goes to that one combatant.
 
 function combatantHasStatBlock(combatant) {
   return !!(combatant && combatant.statBlockId && lazyEntryHtml.has(combatant.statBlockId));
@@ -4671,14 +4725,41 @@ function getCombatantInitiativeModifier(combatant) {
   return readInitiativeModifier(holder.querySelector('.stat-block'));
 }
 
+// The HP dice of a stat block ("HP 7 (2d6)" gives 2d6) and the printed HP number. Either can be missing.
+function getCombatantHpInfo(combatant) {
+  const html = lazyEntryHtml.get(combatant.statBlockId);
+  const holder = document.createElement('div');
+  holder.innerHTML = html || '';
+  const statBlockEl = holder.querySelector('.stat-block');
+  const printed = readStatBlockNumber(statBlockEl, 'HP');
+  let parsed = null;
+  if (statBlockEl) {
+    statBlockEl.querySelectorAll('p > strong').forEach((label) => {
+      if (parsed || label.textContent.trim() !== 'HP') return;
+      const match = /(\d*d\d+(?:\s*[+\-\u2212]\s*\d+)?)/i.exec(label.parentElement.textContent);
+      if (match) parsed = parseRollExpression(match[1]);
+    });
+  }
+  return { parsed: parsed, printed: printed };
+}
+
+// Gives a combatant a new max HP. The damage it has already taken is kept.
+function setCombatantMaxHp(combatant, newMax) {
+  const oldMax = typeof combatant.maxHp === 'number' ? combatant.maxHp : null;
+  const oldHp = typeof combatant.hp === 'number' ? combatant.hp : null;
+  const damage = oldMax !== null && oldHp !== null ? Math.max(0, oldMax - oldHp) : 0;
+  combatant.maxHp = newMax;
+  combatant.hp = Math.max(0, newMax - damage);
+}
+
 // Resolves with { mode: 'normal' | 'advantage' | 'disadvantage' } or { mode: 'manual', value }, or null if cancelled.
-function showInitiativePrompt(combatant) {
+function showRollPrompt(title, initialValue) {
   return new Promise((resolve) => {
     const overlay = document.getElementById('modalOverlay');
     const messageEl = document.getElementById('modalMessage');
     const buttonsEl = document.getElementById('modalButtons');
 
-    messageEl.textContent = 'Initiative for ' + combatant.name;
+    messageEl.textContent = title;
     buttonsEl.innerHTML = '';
 
     const panel = document.createElement('div');
@@ -4704,8 +4785,8 @@ function showInitiativePrompt(combatant) {
     const input = document.createElement('input');
     input.type = 'number';
     input.step = 'any';
-    input.value = String(combatant.initiative);
-    input.setAttribute('aria-label', 'Initiative');
+    input.value = String(initialValue);
+    input.setAttribute('aria-label', 'Value');
     const manualBtn = document.createElement('button');
     manualBtn.type = 'button';
     manualBtn.className = 'btn-primary';
@@ -4759,7 +4840,7 @@ function showInitiativePrompt(combatant) {
 async function openInitiativePrompt(id) {
   const asked = combatants.find((c) => c.id === id);
   if (!asked) return;
-  const choice = await showInitiativePrompt(asked);
+  const choice = await showRollPrompt('Initiative for ' + asked.name, asked.initiative);
   if (!choice) return;
 
   const combatant = combatants.find((c) => c.id === id);
@@ -4788,6 +4869,129 @@ async function openInitiativePrompt(id) {
   else rollText = 'd20: ' + roll.die;
   const modText = modifier === 0 ? '' : modifier > 0 ? ' + ' + modifier : ' - ' + Math.abs(modifier);
   showToast(combatant.name + ' has initiative ' + total + ' (' + rollText + modText + ')', 4000);
+}
+
+async function openMaxHpPrompt(id) {
+  const asked = combatants.find((c) => c.id === id);
+  if (!asked) return;
+  const choice = await showRollPrompt('Max HP for ' + asked.name, typeof asked.maxHp === 'number' ? asked.maxHp : '');
+  if (!choice) return;
+
+  const combatant = combatants.find((c) => c.id === id);
+  if (!combatant) return;
+
+  let value;
+  let rollText = '';
+  if (choice.mode === 'manual') {
+    value = Math.max(1, Math.round(choice.value));
+  } else {
+    const info = getCombatantHpInfo(combatant);
+    if (info.parsed) {
+      const result = rollWithMode(info.parsed, choice.mode === 'normal' ? '' : choice.mode);
+      value = Math.max(1, result.total);
+      rollText =
+        ' (' + info.parsed.count + 'd' + info.parsed.sides + formatRollModifier(info.parsed.modifier) + ': ' +
+        result.rolls.join(' + ') + formatRollModifier(info.parsed.modifier) + (result.mode ? ', ' + result.mode : '') + ')';
+    } else if (typeof info.printed === 'number') {
+      value = info.printed;
+    } else {
+      showToast('This stat block has no HP to roll');
+      return;
+    }
+  }
+  if (value === combatant.maxHp) return;
+
+  pushUndoSnapshot();
+  setCombatantMaxHp(combatant, value);
+  render();
+  showToast(combatant.name + ' has max HP ' + value + rollText + '.', 4000);
+}
+
+// ---- REROLL ALL INITIATIVE ----
+// Rerolls the initiative of every combatant that has a connected stat block (d20 + its Initiative modifier),
+// with Advantage or Disadvantage when one of those is ticked. With Spread ticked, the combatants WITH a stat
+// block are rerolled until the turn order alternates between combatants with and without a stat block as well
+// as it can (the start and the end of the list count as neighbours). Combatants without a stat block are never
+// rerolled and no combatant is ever added.
+
+const SPREAD_MAX_TRIES = 1000;
+
+// How many neighbouring pairs (the last one and the first one are neighbours too) are both with, or both
+// without, a connected stat block.
+function countSameTypeNeighbours(sorted) {
+  const n = sorted.length;
+  if (n < 2) return 0;
+  let score = 0;
+  for (let i = 0; i < n; i++) {
+    if (combatantHasStatBlock(sorted[i]) === combatantHasStatBlock(sorted[(i + 1) % n])) score += 1;
+  }
+  return score;
+}
+
+function rerollAllInitiative() {
+  const monsters = combatants.filter((c) => combatantHasStatBlock(c));
+  if (monsters.length === 0) {
+    showToast('No combatant has a connected stat block');
+    return;
+  }
+
+  const advChecked = document.getElementById('rerollAdvCheck').checked;
+  const disChecked = document.getElementById('rerollDisCheck').checked;
+  const spread = document.getElementById('rerollSpreadCheck').checked;
+  const mode = advChecked ? 'advantage' : disChecked ? 'disadvantage' : 'normal';
+
+  const modifiers = new Map(monsters.map((c) => [c.id, getCombatantInitiativeModifier(c)]));
+  const rollFor = (c, rollMode) => rollInitiativeD20(rollMode).die + modifiers.get(c.id);
+
+  pushUndoSnapshot();
+  monsters.forEach((c) => {
+    c.initiative = rollFor(c, spread ? 'normal' : mode);
+  });
+
+  let message = 'Rerolled initiative for ' + plural(monsters.length, 'combatant', 'combatants');
+
+  const withoutCount = combatants.length - monsters.length;
+  if (spread && withoutCount > 0) {
+    // The best possible number of same-type neighbours in a circle is the difference between the two counts.
+    const target = Math.abs(withoutCount - monsters.length);
+    let score = countSameTypeNeighbours(sortedCombatants());
+    let tries = 0;
+    while (score > target && tries < SPREAD_MAX_TRIES) {
+      tries += 1;
+      const sorted = sortedCombatants();
+      const n = sorted.length;
+      // The combatants with a stat block that do not fit: the ones next to another one with a stat block.
+      const misfits = sorted.filter(
+        (c, i) => combatantHasStatBlock(c) && (combatantHasStatBlock(sorted[(i + 1) % n]) || combatantHasStatBlock(sorted[(i - 1 + n) % n]))
+      );
+      const toReroll = misfits.length > 0 ? misfits : monsters;
+      const previous = toReroll.map((c) => c.initiative);
+      toReroll.forEach((c) => {
+        c.initiative = rollFor(c, 'normal');
+      });
+      const newScore = countSameTypeNeighbours(sortedCombatants());
+      if (newScore > score) {
+        toReroll.forEach((c, i) => {
+          c.initiative = previous[i];
+        });
+      } else {
+        score = newScore;
+      }
+    }
+    if (score > target) message += ' (Spread: closest order found)';
+  }
+
+  render();
+  showToast(message);
+}
+
+// Advantage, Disadvantage and Spread: at most one of them can be ticked.
+function handleRerollCheckChange(changedId) {
+  const box = document.getElementById(changedId);
+  if (!box || !box.checked) return;
+  ['rerollAdvCheck', 'rerollDisCheck', 'rerollSpreadCheck'].forEach((id) => {
+    if (id !== changedId) document.getElementById(id).checked = false;
+  });
 }
 
 // ---- REFERENCE POP-UPS IN THE COMBAT PANE ----
@@ -7962,6 +8166,18 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    // Clicking the max HP field of a combatant that has a stat block opens the roll / manual pop-up.
+    const maxHpField = e.target.closest('.row-maxhp');
+    if (maxHpField) {
+      const hpCombatant = combatants.find((c) => c.id === maxHpField.dataset.id);
+      if (combatantHasStatBlock(hpCombatant)) {
+        e.preventDefault();
+        maxHpField.blur();
+        openMaxHpPrompt(hpCombatant.id);
+      }
+      return;
+    }
+
     // Clicking the initiative field of a combatant that has a stat block opens the roll / manual pop-up.
     const iniField = e.target.closest('.row-ini');
     if (iniField) {
@@ -8083,6 +8299,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Bottom control bar
   document.getElementById('swapBtn').addEventListener('click', swapSelected);
+  document.getElementById('rerollAllBtn').addEventListener('click', rerollAllInitiative);
+  ['rerollAdvCheck', 'rerollDisCheck', 'rerollSpreadCheck'].forEach((id) => {
+    document.getElementById(id).addEventListener('change', () => handleRerollCheckChange(id));
+  });
   document.getElementById('undoBtn').addEventListener('click', undoLast);
   document.getElementById('copyBtn').addEventListener('click', copyList);
   document.getElementById('clearBtn').addEventListener('click', clearAll);
@@ -8125,6 +8345,10 @@ document.addEventListener('DOMContentLoaded', () => {
     syncRollDock();
     trimRollCards();
   });
+  const rollCardsObserved = document.getElementById('rollCards');
+  if (rollCardsObserved && typeof ResizeObserver !== 'undefined') {
+    new ResizeObserver(updateRollStrip).observe(rollCardsObserved);
+  }
   const rollClearAllBtn = document.getElementById('rollDockClearAll');
   if (rollClearAllBtn) {
     rollClearAllBtn.addEventListener('click', () => {
