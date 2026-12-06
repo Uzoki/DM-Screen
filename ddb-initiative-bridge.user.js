@@ -1,10 +1,11 @@
 // ==UserScript==
 // @name         DM Screen - D&D Beyond Initiative Bridge
 // @namespace    https://uzoki.github.io/DM-Screen/
-// @version      1.0.0
+// @version      1.1.0
 // @description  Passes the initiative rolls of the open D&D Beyond Game Log to the DM Screen.
 // @match        https://www.dndbeyond.com/campaigns/*
 // @match        https://uzoki.github.io/DM-Screen/*
+// @match        file:///*
 // @noframes
 // @run-at       document-idle
 // @grant        GM_setValue
@@ -185,9 +186,15 @@
 
   // ============================== START ===============================
 
+  // The DM Screen is either the website, or a local file (any local page that contains the
+  // "Add Initiative from Campaign" button counts as the DM Screen; every other local file is ignored).
+  const isDmScreen =
+    window.location.hostname === 'uzoki.github.io' ||
+    (window.location.protocol === 'file:' && !!document.getElementById('ddbImportBtn'));
+
   if (window.location.hostname === 'www.dndbeyond.com') {
     startOnDndBeyond();
-  } else if (window.location.hostname === 'uzoki.github.io') {
+  } else if (isDmScreen) {
     startOnDmScreen();
   }
 })();
