@@ -821,6 +821,158 @@ async function processParsedEntries(entries) {
   return addedCount;
 }
 
+// ---- D&D BEYOND GAME LOG: "ADD INITIATIVE FROM CAMPAIGN" ----
+// The "Add Initiative from Campaign" button asks the userscript "DM Screen - D&D Beyond Initiative Bridge"
+// (ddb-initiative-bridge.user.js, installed in Violentmonkey) for the initiative rolls in the Game Log of the
+// D&D Beyond campaign page that is open in another window. The script answers with every initiative roll it can
+// see in that Game Log: { name, total, time }. Only the rolls of the last DDB_RECENT_MINUTES minutes are kept, and
+// they go through the same pop-ups as a pasted list (see processParsedEntries).
+
+const DDB_RECENT_MINUTES = 5;
+const DDB_BRIDGE_CHANNEL = 'dm-screen-ddb-bridge';
+const DDB_ACK_TIMEOUT_MS = 2000;     // the script must say "received" within this time, or it is not installed
+const DDB_ANSWER_TIMEOUT_MS = 9000;  // the whole round trip must be done within this time
+let ddbImportInProgress = false;
+
+// Sends the request to the userscript and waits for its answer. Resolves with { status, entryCount, rolls, message }.
+// status is 'ok', 'log-closed', 'read-error', 'no-answer' (no campaign page answered) or 'no-script' (the script
+// is not running on this page).
+function requestCampaignGameLog() {
+  return new Promise((resolve) => {
+    const id = 'req-' + Date.now() + '-' + Math.floor(Math.random() * 1000000);
+    let acknowledged = false;
+    let finished = false;
+    let ackTimer = null;
+    let answerTimer = null;
+
+    const finish = (answer) => {
+      if (finished) return;
+      finished = true;
+      window.removeEventListener('message', onMessage);
+      clearTimeout(ackTimer);
+      clearTimeout(answerTimer);
+      resolve(answer);
+    };
+
+    const onMessage = (event) => {
+      if (typeof event.data !== 'string') return;
+      let message;
+      try {
+        message = JSON.parse(event.data);
+      } catch (err) {
+        return;
+      }
+      if (!message || message.channel !== DDB_BRIDGE_CHANNEL || message.id !== id) return;
+      if (message.type === 'ack') acknowledged = true;
+      else if (message.type === 'result') finish(message);
+    };
+
+    window.addEventListener('message', onMessage);
+    ackTimer = setTimeout(() => {
+      if (!acknowledged) finish({ status: 'no-script', entryCount: 0, rolls: [], message: '' });
+    }, DDB_ACK_TIMEOUT_MS);
+    answerTimer = setTimeout(() => {
+      finish({ status: 'no-answer', entryCount: 0, rolls: [], message: '' });
+    }, DDB_ANSWER_TIMEOUT_MS);
+    window.postMessage(JSON.stringify({ channel: DDB_BRIDGE_CHANNEL, type: 'request', id: id }), '*');
+  });
+}
+
+async function addInitiativeFromCampaign() {
+  if (ddbImportInProgress) return;
+  ddbImportInProgress = true;
+
+  const button = document.getElementById('ddbImportBtn');
+  const originalLabel = button ? button.textContent : '';
+  if (button) {
+    button.disabled = true;
+    button.textContent = 'Reading the Game Log...';
+  }
+  const okButton = [{ label: 'OK', value: 'ok', className: 'btn-primary' }];
+
+  try {
+    const answer = await requestCampaignGameLog();
+
+    if (answer.status === 'no-script') {
+      await showModal(
+        'The D&D Beyond script did not answer. Check that Violentmonkey is switched on and that the script "DM Screen - D&D Beyond Initiative Bridge" is installed and enabled, then reload this page and try again.',
+        okButton
+      );
+      return;
+    }
+    if (answer.status === 'no-answer') {
+      await showModal(
+        'No D&D Beyond campaign page answered. Open your campaign page in a normal Firefox window, reload it once, open the Game Log there, and try again.',
+        okButton
+      );
+      return;
+    }
+    if (answer.status === 'log-closed') {
+      await showModal(
+        'The campaign page is open, but its Game Log is not. Click the Game Log button on the campaign page, click the padlock to keep it open, and try again.',
+        okButton
+      );
+      return;
+    }
+    if (answer.status !== 'ok') {
+      await showModal(
+        'The script could not read the Game Log' + (answer.message ? ': ' + answer.message : '.'),
+        okButton
+      );
+      return;
+    }
+    if (answer.entryCount === 0) {
+      await showModal('The Game Log is open, but no messages could be read from it.', okButton);
+      return;
+    }
+
+    const rolls = Array.isArray(answer.rolls) ? answer.rolls : [];
+    const cutoff = Date.now() - DDB_RECENT_MINUTES * 60 * 1000;
+    const recent = rolls
+      .filter((roll) => roll && typeof roll.time === 'number' && roll.time >= cutoff)
+      .sort((a, b) => a.time - b.time);
+
+    const entries = [];
+    const unreadable = [];
+    recent.forEach((roll) => {
+      const name = cleanName(roll.name);
+      if (!name || typeof roll.total !== 'number' || isNaN(roll.total)) {
+        unreadable.push(String(roll.name || '(no name)'));
+      } else {
+        entries.push({ name: name, initiative: roll.total });
+      }
+    });
+
+    if (entries.length === 0 && unreadable.length === 0) {
+      showToast('No initiative rolls from the last ' + DDB_RECENT_MINUTES + ' minutes found in the Game Log', 5000);
+      return;
+    }
+
+    if (button) button.textContent = 'Adding combatants...';
+    const addedCount = entries.length > 0 ? await processParsedEntries(entries) : 0;
+
+    if (unreadable.length > 0) {
+      await showModal(
+        'These initiative rolls were found in the Game Log but could not be read, so they were not added: ' +
+        unreadable.join(', ') + '. Please add them manually above.',
+        okButton
+      );
+    }
+
+    if (addedCount > 0) {
+      showToast(addedCount + (addedCount === 1 ? ' combatant added' : ' combatants added') + ' from the Game Log');
+    } else {
+      showToast('No combatants were added');
+    }
+  } finally {
+    ddbImportInProgress = false;
+    if (button) {
+      button.disabled = false;
+      button.textContent = originalLabel;
+    }
+  }
+}
+
 // ---- TIME TRACKER ----
 // Three header fields: a typed "Starting time", an up/down "Duration
 // adventured" (hours + minutes), and a read-only "Current time" that's
@@ -8133,6 +8285,10 @@ document.addEventListener('DOMContentLoaded', () => {
       showToast('No combatants were added');
     }
   });
+
+  // "Add Initiative from Campaign" button: reads the recent initiative rolls from the D&D Beyond Game Log
+  const ddbImportBtn = document.getElementById('ddbImportBtn');
+  if (ddbImportBtn) ddbImportBtn.addEventListener('click', addInitiativeFromCampaign);
 
   // Clicks inside the turn-order list: remove, tie-arrows, eye toggle, or select a row
   document.getElementById('trackerList').addEventListener('click', (e) => {
