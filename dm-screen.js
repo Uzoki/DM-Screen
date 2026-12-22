@@ -1828,21 +1828,44 @@ async function clearMobCalculator() {
 
 // Turns one data entry (and any nested children) into its
 // <details class="condition-dropdown"> HTML string.
-// An entry marked "lazy": true (every monster, every individual spell and feat
-// in the data files, and every imported stat block and imported spell) is built
+// An entry marked "lazy": true, and every other entry without nested dropdowns
+// (rules, conditions, lore, class features, items, magic items), is built
 // as an empty dropdown. Its html is kept here and only turned into page elements
 // the first time the dropdown is opened (see fillLazyEntry below), so the
 // thousands of stat blocks and spells don't slow down the page or the search.
 // Only entries WITHOUT nested dropdowns may be lazy: a lazy entry leaves out its
 // children, and anything nested inside its html does not exist on the page until
-// it is opened, so links to it would not work.
+// it is opened, so links to it would not work. Html that contains an id is therefore
+// never held back as a whole (see canBeLazy); if it contains nested dropdowns, only
+// the text of the innermost ones is held back.
 const lazyEntryHtml = new Map();
 const lazyEntryText = new Map();
 const LAZY_AUTO_OPEN_LIMIT = 12; // a search opens matching lazy entries only when there are this few
 let lastHighlight = null;        // the search terms most recently highlighted, so a stat block opened later is highlighted too
 
+// A dropdown written inside an entry's html that has no dropdown inside itself.
+const INNERMOST_DROPDOWN = /<details class="condition-dropdown" id="([^"]*)">\s*<summary>((?:(?!<\/summary>)[\s\S])*)<\/summary>\s*<div class="condition-body">((?:(?!<details)[\s\S])*?)<\/div>\s*<\/details>/g;
+const HTML_WITH_ID = /\sid\s*=/i;
+
+function canBeLazy(entry, hasChildren) {
+  return !!entry.lazy || (!hasChildren && !HTML_WITH_ID.test(entry.html || ''));
+}
+
+function holdBackInnermostDropdowns(html) {
+  if (html.indexOf('<details') === -1) return html;
+  return html.replace(INNERMOST_DROPDOWN, (match, id, title, body) => {
+    if (HTML_WITH_ID.test(body)) return match;
+    lazyEntryHtml.set(id, body);
+    return (
+      '<details class="condition-dropdown" id="' + id + '" data-lazy="1"><summary>' + title + '</summary>' +
+      '<div class="condition-body"></div></details>'
+    );
+  });
+}
+
 function renderDataEntryHtml(entry) {
-  if (entry.lazy) {
+  const hasChildren = Array.isArray(entry.children) && entry.children.length > 0;
+  if (canBeLazy(entry, hasChildren)) {
     lazyEntryHtml.set(entry.id, entry.html || '');
     return (
       '<details class="condition-dropdown" id="' + entry.id + '" data-lazy="1"' +
@@ -1852,8 +1875,7 @@ function renderDataEntryHtml(entry) {
       '</details>'
     );
   }
-  const hasChildren = Array.isArray(entry.children) && entry.children.length > 0;
-  const bodyHtml = entry.html || '';
+  const bodyHtml = holdBackInnermostDropdowns(entry.html || '');
   const childrenHtml = hasChildren
     ? '<div class="condition-list">' + entry.children.map(renderDataEntryHtml).join('') + '</div>'
     : '';
@@ -1877,10 +1899,11 @@ function fillLazyEntry(el, skipHighlight) {
     body.insertAdjacentHTML(
       'beforeend',
       '<div class="imported-actions"><button type="button" class="btn-danger" data-imported-action="delete-monster" data-imported-id="' +
-        escapeHtml(importedDomIdToRawId.get(el.id)) + '">Delete this imported stat block</button></div>'
+      escapeHtml(importedDomIdToRawId.get(el.id)) + '">Delete this imported stat block</button></div>'
     );
   }
   addSearchBarTo(el);
+  enrichSpellEntry(el); // before highlighting, because it replaces pieces of the text
   if (!skipHighlight && lastHighlight) {
     highlightMatchesWithin(el, lastHighlight.terms, lastHighlight.wholeWord);
   }
@@ -2169,13 +2192,28 @@ function applyDefaultOpenState() {
   });
 }
 
-function saveReferenceState() {
-  const state = {};
-  getAllReferenceDetails().forEach((el) => {
-    state[el.id] = el.open;
+// The ids of every dropdown that is open now.
+function getOpenReferenceIds() {
+  return Array.from(document.querySelectorAll('.lookup-panel details[open]')).map((el) => el.id);
+}
+
+// Opens exactly these dropdowns and closes all others.
+function setOpenReferenceIds(ids) {
+  const wanted = new Set(ids);
+  document.querySelectorAll('.lookup-panel details[open]').forEach((el) => {
+    if (!wanted.has(el.id)) el.open = false;
   });
+  wanted.forEach((id) => {
+    const el = document.getElementById(id);
+    if (!el || el.tagName !== 'DETAILS' || !el.closest('.lookup-panel')) return;
+    fillLazyEntry(el, true);
+    if (!el.open) el.open = true;
+  });
+}
+
+function saveReferenceState() {
   try {
-    sessionStorage.setItem(REFERENCE_STORAGE_KEY, JSON.stringify(state));
+    sessionStorage.setItem(REFERENCE_STORAGE_KEY, JSON.stringify(getOpenReferenceIds()));
   } catch (err) {
     console.warn('Could not save reference pane state:', err);
   }
@@ -2186,12 +2224,8 @@ function loadReferenceState() {
     const raw = sessionStorage.getItem(REFERENCE_STORAGE_KEY);
     if (!raw) return; // nothing saved this browser session — keep the HTML's defaults
     const state = JSON.parse(raw);
-    getAllReferenceDetails().forEach((el) => {
-      if (Object.prototype.hasOwnProperty.call(state, el.id)) {
-        el.open = state[el.id];
-      }
-    });
-    document.querySelectorAll('details[data-lazy="1"][open]').forEach((el) => fillLazyEntry(el, true));
+    // An older version saved { id: true or false } for every dropdown.
+    setOpenReferenceIds(Array.isArray(state) ? state : Object.keys(state).filter((id) => state[id]));
   } catch (err) {
     console.warn('Could not load saved reference pane state:', err);
   }
@@ -2222,20 +2256,21 @@ function scheduleReferenceHousekeeping() {
 }
 
 function applyReferenceDefaults() {
+  cancelPendingSearches();
   referenceSearchActive = false;
+  openIdsBeforeSearch = null;
   const searchInput = document.getElementById('referenceSearchInput');
   if (searchInput) searchInput.value = '';
   clearReferenceHighlights();
+  lastHighlight = null;
   document.querySelectorAll('.dropdown-search-input').forEach((input) => {
     input.value = '';
   });
   document.querySelectorAll('.dropdown-search-mode').forEach((select) => {
     select.value = 'partial';
   });
-  getAllReferenceDetails().forEach((el) => {
-    el.classList.remove('search-hidden');
-    el.open = REFERENCE_DEFAULT_OPEN_IDS.includes(el.id);
-  });
+  showAllWithin(document.querySelector('.lookup-panel'));
+  setOpenReferenceIds(REFERENCE_DEFAULT_OPEN_IDS);
   saveReferenceState();
   clearBackChain();
 }
@@ -2259,6 +2294,64 @@ async function resetReferencePane() {
 // True while the search box holds a query, so dropdown toggles and
 // gloss-ref link opens don't overwrite the saved pre-search state.
 let referenceSearchActive = false;
+let openIdsBeforeSearch = null; // which dropdowns were open when the main search started
+
+// ---- SEARCH INDEX ----
+// The list of every dropdown in the pane, in page order, with the position of the dropdown it is nested in
+// ("parent") and the position just after its last nested dropdown ("end"). It is made once and only made again
+// after dropdowns were added or removed (see forgetReferenceIndex).
+let referenceIndex = null;
+
+function forgetReferenceIndex() {
+  referenceIndex = null;
+}
+
+function getReferenceIndex() {
+  if (referenceIndex) return referenceIndex;
+  const elements = getAllReferenceDetails();
+  const positions = new Map();
+  const parents = new Int32Array(elements.length).fill(-1);
+  const ends = new Int32Array(elements.length);
+  elements.forEach((el, i) => {
+    positions.set(el, i);
+    const outer = el.parentElement.closest('details');
+    if (outer && positions.has(outer)) parents[i] = positions.get(outer);
+  });
+  for (let i = elements.length - 1; i >= 0; i--) {
+    ends[i] = Math.max(ends[i], i + 1);
+    if (parents[i] !== -1) ends[parents[i]] = Math.max(ends[parents[i]], ends[i]);
+  }
+  referenceIndex = { elements: elements, positions: positions, parents: parents, ends: ends };
+  return referenceIndex;
+}
+
+// The searchable text of the stored entries is worked out ahead of time, in small pieces while the browser has
+// nothing else to do, so the first search does not have to wait for it.
+function whenIdle(work) {
+  if (typeof requestIdleCallback === 'function') requestIdleCallback(work, { timeout: 4000 });
+  else setTimeout(() => work({ timeRemaining: () => 0 }), 50);
+}
+
+function prepareInAdvance() {
+  const jobs = [getStatRefIndex, getCounterSpellIndex, getReferenceIndex];
+  let position = 0;
+  const step = (deadline) => {
+    const stopAt = performance.now() + Math.min(Math.max(deadline.timeRemaining(), 4), 12);
+    do {
+      if (jobs.length > 0) {
+        jobs.shift()();
+      } else {
+        const elements = getReferenceIndex().elements;
+        if (position >= elements.length) return;
+        const el = elements[position];
+        position += 1;
+        if (el.dataset.lazy) lazyOwnText(el);
+      }
+    } while (performance.now() < stopAt);
+    whenIdle(step);
+  };
+  whenIdle(step);
+}
 
 // Splits a search query into lowercase terms. A "double-quoted"
 // chunk is kept together as one exact phrase; anything else is split
@@ -2311,18 +2404,28 @@ function escapeRegex(str) {
   return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
 }
 
-// Checks whether "term" appears in "text" — as a plain substring in
-// Partial word mode (the original behavior), or as a whole word only
-// (bounded by word breaks on both sides) in Whole word mode.
-function textContainsTerm(text, term, wholeWord) {
-  if (!wholeWord) return text.includes(term);
-  const pattern = new RegExp('\\b' + escapeRegex(term) + '\\b', 'i');
-  return pattern.test(text);
+// Makes a function that says whether a (lowercase) text contains EVERY term: anywhere in Partial word mode, or
+// bounded by word breaks on both sides in Whole word mode.
+function makeTermsTest(terms, wholeWord) {
+  if (!wholeWord) return (text) => terms.every((term) => text.includes(term));
+  const patterns = terms.map((term) => new RegExp('\\b' + escapeRegex(term) + '\\b', 'i'));
+  return (text) => patterns.every((pattern) => pattern.test(text));
 }
 
-// Removes any <mark class="search-highlight"> wrappers found anywhere
-// underneath rootEl, merging the plain text back together.
+// The highlighted search terms. Browsers with the CSS Custom Highlight API color them without changing the
+// page; older ones get a <mark class="search-highlight"> around every match.
+const HIGHLIGHT_NAME = 'reference-search';
+const searchHighlight = typeof Highlight === 'function' && typeof CSS !== 'undefined' && CSS.highlights ? new Highlight() : null;
+if (searchHighlight) CSS.highlights.set(HIGHLIGHT_NAME, searchHighlight);
+
+// Removes the highlights found anywhere underneath rootEl.
 function clearHighlightsWithin(rootEl) {
+  if (searchHighlight) {
+    Array.from(searchHighlight).forEach((range) => {
+      if (rootEl.contains(range.startContainer)) searchHighlight.delete(range);
+    });
+    return;
+  }
   rootEl.querySelectorAll('mark.search-highlight').forEach((mark) => {
     const parent = mark.parentNode;
     if (!parent) return;
@@ -2332,12 +2435,16 @@ function clearHighlightsWithin(rootEl) {
 }
 
 function clearReferenceHighlights() {
+  if (searchHighlight) {
+    searchHighlight.clear();
+    return;
+  }
   const panel = document.querySelector('.lookup-panel');
   if (panel) clearHighlightsWithin(panel);
 }
 
-// Wraps every visible occurrence of any search term (anywhere
-// underneath rootEl) in a <mark class="search-highlight">, so it's
+// Highlights every visible occurrence of any search term (anywhere
+// underneath rootEl), so it's
 // immediately obvious why something matched. Only text inside
 // currently-visible (non search-hidden) dropdowns is touched, and text
 // belonging to an injected search box itself is skipped.
@@ -2379,6 +2486,16 @@ function highlightMatchesWithin(rootEl, terms, wholeWord) {
   textNodes.forEach((textNode) => {
     const text = textNode.nodeValue;
     pattern.lastIndex = 0;
+    if (searchHighlight) {
+      let found;
+      while ((found = pattern.exec(text)) !== null) {
+        const range = document.createRange();
+        range.setStart(textNode, found.index);
+        range.setEnd(textNode, found.index + found[0].length);
+        searchHighlight.add(range);
+      }
+      return;
+    }
     if (!pattern.test(text)) return;
     pattern.lastIndex = 0;
 
@@ -2413,46 +2530,60 @@ function getSearchModeFor(selectEl) {
   return selectEl && selectEl.value === 'whole' ? 'whole' : 'partial';
 }
 
+// Shows every dropdown underneath rootEl that a search had hidden.
+function showAllWithin(rootEl) {
+  if (rootEl) rootEl.querySelectorAll('details.search-hidden').forEach((el) => el.classList.remove('search-hidden'));
+}
+
+// Filters the dropdowns at positions "from" up to (not including) "to" of the index. A dropdown is shown when
+// its OWN text contains every term, or when a dropdown nested inside it is shown. Only dropdowns that have to
+// change are touched. Shown dropdowns with nested dropdowns are opened; matching entries themselves are opened
+// only when there are a handful of them (see openFewLazyMatches).
+function filterReferenceEntries(from, to, terms, wholeWord) {
+  const index = getReferenceIndex();
+  const matches = makeTermsTest(terms, wholeWord);
+  const show = new Uint8Array(to - from);
+  for (let i = to - 1; i >= from; i--) {
+    const el = index.elements[i];
+    if (!show[i - from]) {
+      const text = el.dataset.lazy ? lazyOwnText(el) : collectOwnReferenceText(el).toLowerCase();
+      if (matches(text)) show[i - from] = 1;
+    }
+    if (show[i - from] && index.parents[i] >= from) show[index.parents[i] - from] = 1;
+  }
+
+  const matchedLazy = [];
+  for (let i = from; i < to; i++) {
+    const el = index.elements[i];
+    const visible = show[i - from] === 1;
+    if (el.classList.contains('search-hidden') === visible) el.classList.toggle('search-hidden', !visible);
+    if (!visible) continue;
+    if (el.dataset.lazy) matchedLazy.push(el);
+    else if (!el.open) el.open = true;
+  }
+  openFewLazyMatches(matchedLazy);
+}
+
 // Re-filters every dropdown found underneath "scopeEl" (NOT including
 // scopeEl itself, so a per-dropdown search box never hides the very
-// dropdown it lives inside) for the given query. Each dropdown is
-// judged in two passes, exactly like the main pane-wide search: does
-// its OWN text contain every term, or does a dropdown nested inside it
-// match? Clearing the query simply reveals every dropdown in scope
-// again — it doesn't try to restore whatever finer-grained state
-// existed before the search started.
+// dropdown it lives inside) for the given query. Clearing the query
+// simply reveals every dropdown in scope again — it doesn't try to
+// restore whatever finer-grained state existed before the search started.
 function performScopedSearch(scopeEl, rawQuery, wholeWord) {
-  const allDetails = Array.from(scopeEl.querySelectorAll('details'));
   const terms = parseReferenceSearchTerms(rawQuery);
 
   clearHighlightsWithin(scopeEl);
 
   if (terms.length === 0) {
     lastHighlight = null;
-    allDetails.forEach((el) => el.classList.remove('search-hidden'));
+    showAllWithin(scopeEl);
     updateScrollNav();
     return;
   }
 
-  const ownMatches = new Map();
-  allDetails.forEach((el) => {
-    const text = collectOwnReferenceText(el).toLowerCase();
-    ownMatches.set(el, terms.every((term) => textContainsTerm(text, term, wholeWord)));
-  });
-
-  const matchedLazy = [];
-  allDetails.forEach((el) => {
-    let show = ownMatches.get(el);
-    if (!show) {
-      show = Array.from(el.querySelectorAll('details')).some((child) => ownMatches.get(child));
-    }
-    el.classList.toggle('search-hidden', !show);
-    if (show) {
-      if (el.dataset.lazy) matchedLazy.push(el);
-      else el.open = true;
-    }
-  });
-  openFewLazyMatches(matchedLazy);
+  const index = getReferenceIndex();
+  const position = index.positions.get(scopeEl);
+  if (position !== undefined) filterReferenceEntries(position + 1, index.ends[position], terms, wholeWord);
 
   highlightMatchesWithin(scopeEl, terms, wholeWord);
   updateScrollNav();
@@ -2462,45 +2593,67 @@ function performScopedSearch(scopeEl, rawQuery, wholeWord) {
 // current value. Clearing the box removes the filter and restores
 // whatever was open/closed before the search started.
 function performReferenceSearch(rawQuery) {
-  const allDetails = getAllReferenceDetails();
   const terms = parseReferenceSearchTerms(rawQuery);
   const wholeWord = getSearchModeFor(document.getElementById('referenceSearchMode')) === 'whole';
 
   clearReferenceHighlights();
 
   if (terms.length === 0) {
-    referenceSearchActive = false;
     lastHighlight = null;
-    allDetails.forEach((el) => el.classList.remove('search-hidden'));
-    loadReferenceState();
+    if (openIdsBeforeSearch) setOpenReferenceIds(openIdsBeforeSearch);
+    showAllWithin(document.querySelector('.lookup-panel'));
+    referenceSearchActive = false;
+    openIdsBeforeSearch = null;
     updateScrollNav();
     return;
   }
 
+  if (!referenceSearchActive) openIdsBeforeSearch = getOpenReferenceIds();
   referenceSearchActive = true;
 
-  const ownMatches = new Map();
-  allDetails.forEach((el) => {
-    const text = collectOwnReferenceText(el).toLowerCase();
-    ownMatches.set(el, terms.every((term) => textContainsTerm(text, term, wholeWord)));
-  });
-
-  const matchedLazy = [];
-  allDetails.forEach((el) => {
-    let show = ownMatches.get(el);
-    if (!show) {
-      show = Array.from(el.querySelectorAll('details')).some((child) => ownMatches.get(child));
-    }
-    el.classList.toggle('search-hidden', !show);
-    if (show) {
-      if (el.dataset.lazy) matchedLazy.push(el);
-      else el.open = true;
-    }
-  });
-  openFewLazyMatches(matchedLazy);
+  filterReferenceEntries(0, getReferenceIndex().elements.length, terms, wholeWord);
 
   highlightReferenceMatches(terms, wholeWord);
   updateScrollNav();
+}
+
+// ---- WHEN A SEARCH RUNS ----
+// Not after every letter, but once you pause typing. A single letter matches almost everything, so it waits a
+// little longer for a second one. Enter searches at once, and so does emptying the box.
+const SEARCH_DELAY_MS = 160;
+const SEARCH_DELAY_SHORT_MS = 450;
+const pendingSearches = new Set();
+
+function cancelPendingSearches() {
+  pendingSearches.forEach((timer) => clearTimeout(timer));
+  pendingSearches.clear();
+}
+
+function runSearchWhileTyping(input, runSearch) {
+  let timer = null;
+  const stopWaiting = () => {
+    clearTimeout(timer);
+    pendingSearches.delete(timer);
+    timer = null;
+  };
+  input.addEventListener('input', () => {
+    stopWaiting();
+    const length = input.value.trim().length;
+    if (length === 0) {
+      runSearch();
+      return;
+    }
+    timer = setTimeout(() => {
+      stopWaiting();
+      runSearch();
+    }, length === 1 ? SEARCH_DELAY_SHORT_MS : SEARCH_DELAY_MS);
+    pendingSearches.add(timer);
+  });
+  input.addEventListener('keydown', (e) => {
+    if (e.key !== 'Enter' || timer === null) return;
+    stopWaiting();
+    runSearch();
+  });
 }
 
 // ---- PER-DROPDOWN SEARCH BARS ----
@@ -2553,7 +2706,7 @@ function addSearchBarTo(detailsEl) {
     performScopedSearch(detailsEl, input.value, getSearchModeFor(select) === 'whole');
   };
 
-  input.addEventListener('input', runSearch);
+  runSearchWhileTyping(input, runSearch);
   select.addEventListener('change', runSearch);
 
   // Typing/clicking inside the search row shouldn't be treated as a
@@ -2898,8 +3051,8 @@ function buildCounterPanelHtml(c) {
 // "Dimension Door 1/Day") lead to the spell, like the spell names in the stat block itself.
 function enrichCounterLabels(root) {
   const index = getStatRefIndex();
-  if (!index.spellRegexSource) return;
-  const spellIndex = { targets: index.targets, regexSource: index.spellRegexSource };
+  if (!index.spellRegex) return;
+  const spellIndex = { targets: index.targets, regex: index.spellRegex };
   root.querySelectorAll('.counter-row[data-kind="spell"] .counter-label').forEach((labelEl) => {
     const walker = document.createTreeWalker(labelEl, NodeFilter.SHOW_TEXT);
     const nodes = [];
@@ -2981,6 +3134,7 @@ function persistSavedEncounters(silent) {
 function renderSavedEncounters() {
   const list = document.getElementById('savedEncountersList');
   if (!list) return;
+  forgetReferenceIndex();
   if (savedEncounters.length === 0) {
     list.innerHTML = '<p class="saved-empty">No saved encounters yet. Press "Save encounter" to save the current turn order.</p>';
     return;
@@ -3207,6 +3361,7 @@ function setupCounterAndEncounterEvents() {
 // (Only dice are made clickable here; stat blocks additionally make "+7" style modifiers clickable.)
 
 const SPELL_DICE_SOURCE = '(\\d*d\\d+(?:\\s*[+\\-\\u2212]\\s*\\d+)?)';
+const SPELL_DICE_REGEX = new RegExp(SPELL_DICE_SOURCE, 'gi');
 
 function enrichDiceIn(root) {
   const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT, {
@@ -4086,6 +4241,7 @@ function commitStatEdit(input) {
 // stat block added in the future gets it too.
 
 const STAT_DICE_SOURCE = '(\\d*d\\d+(?:\\s*[+\\-\\u2212]\\s*\\d+)?|[+\\-\\u2212]\\s*\\d+)';
+const STAT_DICE_REGEX = new RegExp(STAT_DICE_SOURCE, 'gi');
 let statRefIndex = null;
 
 // Builds (once) the list of spell and condition names found in the Reference
@@ -4122,7 +4278,11 @@ function getStatRefIndex() {
   // The same index, but with the spells only (used for the labels of the ability-use checkboxes).
   const spellNames = names.filter((name) => String(targets.get(name)).indexOf('spell-') === 0);
   const spellRegexSource = spellNames.length > 0 ? '\\b(' + spellNames.map(escapeRegex).join('|') + ')\\b' : null;
-  statRefIndex = { targets: targets, regexSource: regexSource, spellRegexSource: spellRegexSource };
+  statRefIndex = {
+    targets: targets,
+    regex: regexSource ? new RegExp(regexSource, 'gi') : null,
+    spellRegex: spellRegexSource ? new RegExp(spellRegexSource, 'gi') : null
+  };
   return statRefIndex;
 }
 
@@ -4164,7 +4324,8 @@ function enrichTextNode(node, refIndex, diceOnly, refsOnly) {
   const found = [];
   let m;
 
-  const diceRe = new RegExp(diceOnly ? SPELL_DICE_SOURCE : STAT_DICE_SOURCE, 'gi');
+  const diceRe = diceOnly ? SPELL_DICE_REGEX : STAT_DICE_REGEX;
+  diceRe.lastIndex = 0;
   while (!refsOnly && (m = diceRe.exec(norm)) !== null) {
     const first = m[0].charAt(0);
     const startsWithDie = /[0-9dD]/.test(first);
@@ -4182,8 +4343,9 @@ function enrichTextNode(node, refIndex, diceOnly, refsOnly) {
     }
   }
 
-  if (!diceOnly && refIndex.regexSource) {
-    const refRe = new RegExp(refIndex.regexSource, 'gi');
+  if (!diceOnly && refIndex.regex) {
+    const refRe = refIndex.regex;
+    refRe.lastIndex = 0;
     while ((m = refRe.exec(norm)) !== null) {
       const id = refIndex.targets.get(m[0].toLowerCase());
       if (id) found.push({ start: m.index, end: m.index + m[0].length, kind: 'ref', value: id });
@@ -4382,7 +4544,7 @@ function createRollCard(who, what, withAdvantage) {
     '<button type="button" class="roll-card-icon roll-card-reroll" title="Reroll" aria-label="Reroll">' + REROLL_ICON_SVG + '</button>' +
     (withAdvantage
       ? '<button type="button" class="roll-card-icon roll-card-adv" title="Reroll with advantage" aria-label="Reroll with advantage">A</button>' +
-        '<button type="button" class="roll-card-icon roll-card-dis" title="Reroll with disadvantage" aria-label="Reroll with disadvantage">D</button>'
+      '<button type="button" class="roll-card-icon roll-card-dis" title="Reroll with disadvantage" aria-label="Reroll with disadvantage">D</button>'
       : '') +
     '<button type="button" class="roll-card-icon roll-card-close" title="Close" aria-label="Close">\u00d7</button>' +
     '</div>' +
@@ -4603,6 +4765,16 @@ function updateRollDock() {
   updateRollStrip();
 }
 
+// Gives the elements that use one of the two changing heights (see the top of styles.css) its new value, and
+// does nothing when it is the same as before.
+const layoutHeights = {};
+
+function setLayoutHeight(name, pixels, selector) {
+  if (layoutHeights[name] === pixels) return;
+  layoutHeights[name] = pixels;
+  document.querySelectorAll(selector).forEach((el) => el.style.setProperty(name, pixels + 'px'));
+}
+
 // The top bar grows to the height of the tallest open roll pop-up (so the pop-ups sit entirely inside it) and
 // goes back to its normal height when they are all closed. --roll-strip is that height. While a pane is
 // maximized the top bar is hidden, so the page content is moved down by the same amount instead.
@@ -4610,7 +4782,7 @@ function updateRollStrip() {
   const cardsEl = document.getElementById('rollCards');
   let strip = 0;
   if (cardsEl && cardsEl.children.length > 0) strip = Math.ceil(cardsEl.getBoundingClientRect().height) + 16;
-  document.documentElement.style.setProperty('--roll-strip', strip + 'px');
+  setLayoutHeight('--roll-strip', strip, '.app-header, .app, .columns-wrap');
 }
 
 function rollFromStatBlock(expression, sourceEl) {
@@ -4627,8 +4799,8 @@ function rollFromStatBlock(expression, sourceEl) {
     const who = [source.who, source.what].filter(Boolean).join(' \u00b7 ');
     showToast(
       (who ? who + ': ' : '') +
-        'Rolled ' + parsed.count + 'd' + parsed.sides + formatRollModifier(parsed.modifier) +
-        ': [' + result.rolls.join(', ') + ']' + formatRollModifier(parsed.modifier) + ' = ' + result.total,
+      'Rolled ' + parsed.count + 'd' + parsed.sides + formatRollModifier(parsed.modifier) +
+      ': [' + result.rolls.join(', ') + ']' + formatRollModifier(parsed.modifier) + ' = ' + result.total,
       5000
     );
     return;
@@ -4738,7 +4910,7 @@ function rollRechargeFromStatBlock(minValue, sourceEl) {
   if (!cardsEl || !syncRollDock()) {
     showToast(
       (who ? who + ': ' : '') + what + ' (' + (minValue >= 6 ? '6' : minValue + '\u20136') + '): rolled ' + die + ' \u2014 ' +
-        (die >= minValue ? 'recharged!' : 'not recharged.'),
+      (die >= minValue ? 'recharged!' : 'not recharged.'),
       5000
     );
     return;
@@ -5801,58 +5973,15 @@ function rollResearch() {
     `<strong>${d20}</strong> ${rollLabel} + ${intMod} [Intelligence] + ${goldBonus} [gold bonus] = <strong>${total}</strong><br>${researchResultForTotal(total)}`;
 }
 
-// ---- STICKY COLUMNS (each pane scrolls to ITS bottom, then stays put) ----
-// On a wide screen the two panes (the left wrapper box, and Reference
-// Information) sit side by side and are both "sticky"; inside the
-// wrapper box, the Initiative column and the Dice Roller / Mob Attack
-// Calculator column are sticky within it as well. Each one gets its own
-// sticky "top" value:
-//   - something SHORTER than the screen is pinned just under the site
-//     header, so it stays in view while the page scrolls;
-//   - something TALLER than the screen gets a negative "top", which
-//     makes it scroll normally until ITS OWN bottom reaches the bottom
-//     of the screen, and then stay fixed there while the rest keeps
-//     scrolling.
-// The values depend on current heights, so they are recalculated
-// whenever a size changes or the window is resized.
-
 const STICKY_LAYOUT_QUERY = '(min-width: 1100px)'; // must match the media query in styles.css
-
-// The gap left under the site header is the --gap value in styles.css,
-// and the gap left at the bottom is the padding at the bottom of
-// <body>, so both are read from the page's own styles. That way
-// changing the spacing in styles.css never leaves this file out of step.
-function readCssPixels(value, fallback) {
-  const number = parseFloat(value);
-  return isNaN(number) ? fallback : number;
-}
-
-// A column inside the wrapper box ends a little above the wrapper's own
-// bottom edge (the wrapper's padding and border). Returns that distance,
-// so the column's "stay fixed" position can allow for it. Zero for the
-// wrapper box itself and for the Reference pane.
-function stickyExtraBottomGap(pane) {
-  const outer = pane.closest('.column-group');
-  if (!outer || outer === pane || !pane.parentElement) return 0;
-  const gap = outer.getBoundingClientRect().bottom - pane.parentElement.getBoundingClientRect().bottom;
-  return gap > 0 ? gap : 0;
-}
-
-// Nothing is "sticky" any more. On a wide screen each of the two panes is its
-// own scrolling area (see styles.css), and on a narrow screen the page scrolls
-// normally, so this only removes any "top" value that an older version set.
-function updateStickyColumns() {
-  document.querySelectorAll('.column-group, .column').forEach((pane) => {
-    pane.style.top = '';
-  });
-}
+const paneScrollLayout = window.matchMedia(STICKY_LAYOUT_QUERY);
 
 // ---- SCROLLING: WHICH THING SCROLLS ----
 // Wide screen (side by side): the Combat pane and the Reference pane each
 // scroll on their own. Narrow screen (stacked): the whole page scrolls.
 
 function isPaneScrollLayout() {
-  return window.matchMedia(STICKY_LAYOUT_QUERY).matches;
+  return paneScrollLayout.matches;
 }
 
 // The panes that can currently scroll on their own (none when stacked, and a
@@ -5974,7 +6103,6 @@ function togglePaneMaximize(columnId) {
       updatePaneMaximizeButtons();
       updateScrollNav();
       syncLookupHeaderMask();
-      updateStickyColumns();
     }, PANE_MAXIMIZE_ANIM_MS);
   } else {
     // MAXIMIZING. The other pane collapses instantly (no transition on
@@ -6033,7 +6161,20 @@ function syncLookupHeaderMask() {
   mask.style.width = rect.width + 'px';
 }
 
+// Many things call updateScrollNav, often several times in a row. The measuring is done once, just before the
+// browser draws the next picture, so it never forces the page to be laid out an extra time.
+let scrollNavScheduled = false;
+
 function updateScrollNav() {
+  if (scrollNavScheduled) return;
+  scrollNavScheduled = true;
+  requestAnimationFrame(() => {
+    scrollNavScheduled = false;
+    measureScrollNav();
+  });
+}
+
+function measureScrollNav() {
   const nav = document.getElementById('scrollNav');
   const upBtn = document.getElementById('scrollUpBtn');
   const downBtn = document.getElementById('scrollDownBtn');
@@ -6447,7 +6588,7 @@ function statBlockToHtml(raw) {
   const acNotes = str(sb.AC && sb.AC.Notes).trim();
   html.push(
     '<p><strong>AC</strong> ' + acValue + (acNotes ? ' ' + escapeHtml(acNotes) : '') +
-      ' &nbsp; <strong>Initiative</strong> ' + signedNumber(initiative) + ' (' + (10 + initiative) + ')</p>'
+    ' &nbsp; <strong>Initiative</strong> ' + signedNumber(initiative) + ' (' + (10 + initiative) + ')</p>'
   );
 
   const hpValue = toNumber(sb.HP && sb.HP.Value, 1);
@@ -6466,14 +6607,14 @@ function statBlockToHtml(raw) {
   };
   html.push(
     '<table class="humanoid-grid stat-abilities"><thead><tr><th></th><th></th><th>Mod</th><th>Save</th><th></th><th></th><th>Mod</th><th>Save</th><th></th><th></th><th>Mod</th><th>Save</th></tr></thead><tbody><tr>' +
-      ['Str', 'Dex', 'Con'].map(cell).join('') + '</tr><tr>' + ['Int', 'Wis', 'Cha'].map(cell).join('') + '</tr></tbody></table>'
+    ['Str', 'Dex', 'Con'].map(cell).join('') + '</tr><tr>' + ['Int', 'Wis', 'Cha'].map(cell).join('') + '</tr></tbody></table>'
   );
 
   const skills = arr(sb.Skills).filter((s) => s && s.Name != null);
   if (skills.length) {
     html.push(
       '<p><strong>Skills</strong> ' +
-        escapeHtml(skills.map((s) => titleCaseWords(s.Name) + ' ' + signedNumber(toNumber(s.Modifier, 0))).join(', ')) + '</p>'
+      escapeHtml(skills.map((s) => titleCaseWords(s.Name) + ' ' + signedNumber(toNumber(s.Modifier, 0))).join(', ')) + '</p>'
     );
   }
 
@@ -6670,7 +6811,10 @@ function renderImportedSection(containerId, parentId, entry) {
 }
 
 function renderImportedLibrary() {
-  const site = getSiteNameIndex();
+  // The names on the site are only needed to keep imported names different from them.
+  const nothingImported = importedCreatures.size === 0 && importedSpells.size === 0;
+  const site = nothingImported ? { monsters: new Map(), spells: new Map() } : getSiteNameIndex();
+  forgetReferenceIndex();
 
   // Forget everything that was derived from the previous contents.
   importedDomIdToRawId.forEach((rawId, domId) => {
@@ -6738,7 +6882,7 @@ function buildImportedParentEntry(id, kind, noun, children) {
     count === 0
       ? '<p class="saved-empty">Nothing imported yet. Use the Import button at the top of the page.</p>'
       : '<div class="imported-actions"><button type="button" class="btn-danger" data-imported-action="delete-all-' + kind +
-        '">Delete all imported ' + noun + '</button></div>';
+      '">Delete all imported ' + noun + '</button></div>';
   return {
     id: id,
     title: 'Imported' + (count > 0 ? ' <span class="saved-encounter-count">(' + count + ')</span>' : ''),
@@ -8088,8 +8232,7 @@ document.addEventListener('DOMContentLoaded', () => {
   const headerEl = document.querySelector('.app-header');
   const syncHeaderHeight = () => {
     if (!headerEl) return;
-    document.documentElement.style.setProperty('--header-h', headerEl.offsetHeight + 'px');
-    updateStickyColumns();
+    setLayoutHeight('--header-h', headerEl.offsetHeight, '.columns-wrap, .lookup-header-mask, .lookup-sticky-top');
   };
   syncHeaderHeight();
   if (headerEl && typeof ResizeObserver !== 'undefined') {
@@ -8117,17 +8260,6 @@ document.addEventListener('DOMContentLoaded', () => {
     new ResizeObserver(syncLookupHeaderMask).observe(lookupPanelEl);
   }
   window.addEventListener('resize', syncLookupHeaderMask);
-
-  // Sticky panes: recalculate each pane's sticky position whenever
-  // anything changes height (combatants added, dropdowns opened or
-  // closed, search filtering, roll results appearing, ...) and
-  // whenever the window is resized.
-  updateStickyColumns();
-  if (typeof ResizeObserver !== 'undefined') {
-    const stickyObserver = new ResizeObserver(updateStickyColumns);
-    document.querySelectorAll('.column-group, .column').forEach((pane) => stickyObserver.observe(pane));
-  }
-  window.addEventListener('resize', updateStickyColumns);
 
   load();
   render();
@@ -8164,7 +8296,6 @@ document.addEventListener('DOMContentLoaded', () => {
         if (!el || el.tagName !== 'DETAILS') return;
         if (el.open) {
           fillLazyEntry(el);
-          enrichSpellEntry(el);
         }
         scheduleReferenceHousekeeping();
       },
@@ -8193,9 +8324,7 @@ document.addEventListener('DOMContentLoaded', () => {
   // Reference pane: main search box filters the whole pane live
   const referenceSearchInput = document.getElementById('referenceSearchInput');
   if (referenceSearchInput) {
-    referenceSearchInput.addEventListener('input', (e) => {
-      performReferenceSearch(e.target.value);
-    });
+    runSearchWhileTyping(referenceSearchInput, () => performReferenceSearch(referenceSearchInput.value));
   }
 
   // Reference pane: Partial word / Whole word dropdown re-runs the
@@ -8610,11 +8739,11 @@ document.addEventListener('DOMContentLoaded', () => {
   const scrollDownBtn = document.getElementById('scrollDownBtn');
   if (scrollUpBtn && scrollDownBtn) {
     updateScrollNav();
-    window.addEventListener('scroll', updateScrollNav);
+    window.addEventListener('scroll', updateScrollNav, { passive: true });
     window.addEventListener('resize', updateScrollNav);
     ['paneGroup', 'paneLookup'].forEach((id) => {
       const pane = document.getElementById(id);
-      if (pane) pane.addEventListener('scroll', updateScrollNav);
+      if (pane) pane.addEventListener('scroll', updateScrollNav, { passive: true });
     });
     // On a wide screen the arrows move BOTH panes; on a narrow screen, the page.
     scrollUpBtn.addEventListener('click', () => {
@@ -8634,36 +8763,44 @@ document.addEventListener('DOMContentLoaded', () => {
     // Scroll wheel on a wide screen: over a pane, only that pane scrolls (the
     // browser does that by itself). Anywhere else (the gap between the panes,
     // the top bar, the page edges), BOTH panes scroll together.
-    document.addEventListener(
-      'wheel',
-      (e) => {
-        if (e.ctrlKey || !isPaneScrollLayout()) return;
-        const target = e.target;
-        if (!target || !target.closest) return;
-        if (target.closest('.modal-overlay:not(.hidden)')) return;
+    // While the pointer is over a pane this listener is taken away: the browser has to wait for a wheel listener
+    // before it may scroll, which makes scrolling stutter on a busy computer.
+    const scrollBothPanes = (e) => {
+      if (e.ctrlKey || !isPaneScrollLayout()) return;
+      const target = e.target;
+      if (!target || !target.closest) return;
+      if (target.closest('.modal-overlay:not(.hidden)')) return;
 
-        let delta = e.deltaY;
-        if (e.deltaMode === 1) delta *= 40;
-        else if (e.deltaMode === 2) delta *= window.innerHeight;
-        if (delta === 0) return;
+      let delta = e.deltaY;
+      if (e.deltaMode === 1) delta *= 40;
+      else if (e.deltaMode === 2) delta *= window.innerHeight;
+      if (delta === 0) return;
 
-        // The dice roll cards float over the Combat pane, so they count as it.
-        if (target.closest('#rollDock')) {
-          const combat = document.getElementById('paneGroup');
-          if (combat) {
-            e.preventDefault();
-            combat.scrollTop += delta;
-          }
-          return;
+      // The dice roll cards float over the Combat pane, so they count as it.
+      if (target.closest('#rollDock')) {
+        const combat = document.getElementById('paneGroup');
+        if (combat) {
+          e.preventDefault();
+          combat.scrollTop += delta;
         }
-        if (target.closest('#paneGroup, #paneLookup')) return;
+        return;
+      }
+      if (target.closest('#paneGroup, #paneLookup')) return;
 
-        e.preventDefault();
-        getPaneScrollers().forEach((pane) => {
-          pane.scrollTop += delta;
-        });
-      },
-      { passive: false }
-    );
+      e.preventDefault();
+      getPaneScrollers().forEach((pane) => {
+        pane.scrollTop += delta;
+      });
+    };
+    const listenForWheel = () => document.addEventListener('wheel', scrollBothPanes, { passive: false });
+    listenForWheel();
+    ['paneGroup', 'paneLookup'].forEach((id) => {
+      const pane = document.getElementById(id);
+      if (!pane) return;
+      pane.addEventListener('pointerenter', () => document.removeEventListener('wheel', scrollBothPanes));
+      pane.addEventListener('pointerleave', listenForWheel);
+    });
   }
+
+  prepareInAdvance();
 });

@@ -2,6 +2,20 @@ html {
     font-size: 14px;
 }
 
+/* These two heights are set by dm-screen.js (setLayoutHeight). "inherits: false" means that a new height only
+   concerns the few elements that use it; otherwise the browser recalculates every element on the page. */
+@property --roll-strip {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 0px;
+}
+
+@property --header-h {
+    syntax: '<length>';
+    inherits: false;
+    initial-value: 90px;
+}
+
 :root {
     --bg: #16130f;
     --surface: #211c16;
@@ -14,7 +28,6 @@ html {
     --danger: #a3453f;
     --success: #5a9c5a;
     --radius: 8px;
-    --header-h: 90px;
 
     /* Spacing. Change these to make the page tighter or looser:
        --gap            space between panes, between the columns inside
@@ -1415,6 +1428,13 @@ input.row-ini {
     display: none !important;
 }
 
+/* The matched search terms. ::highlight colors them without adding anything to the page; the class is only
+   used by browsers that do not support it. */
+::highlight(reference-search) {
+    background-color: var(--gold-bright);
+    color: #1a1408;
+}
+
 /* Wraps each matched search term inside a visible dropdown, so it's
    obvious at a glance why that dropdown matched. */
 .search-highlight {
@@ -1893,7 +1913,7 @@ details.dropdown summary::before {
     content: '▸ ';
 }
 
-details.dropdown[open] summary::before {
+details.dropdown[open] > summary::before {
     content: '▾ ';
 }
 
@@ -2016,7 +2036,7 @@ details.condition-dropdown summary::before {
     content: '▸ ';
 }
 
-details.condition-dropdown[open] summary::before {
+details.condition-dropdown[open] > summary::before {
     content: '▾ ';
 }
 
