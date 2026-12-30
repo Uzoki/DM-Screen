@@ -26,6 +26,7 @@ html {
     --gold: #c9a227;
     --gold-bright: #e6c250;
     --danger: #a3453f;
+    --monster-bar: #c23b33;
     --success: #5a9c5a;
     --radius: 8px;
 
@@ -843,10 +844,21 @@ button {
     cursor: pointer;
 }
 
+/* A monster: a combatant with a connected stat block */
+.tracker-row.monster {
+    background: #35211d;
+    border-left-color: var(--monster-bar);
+}
+
 .tracker-row.selected {
     border-color: var(--gold-bright);
     box-shadow: 0 0 0 2px var(--gold-bright) inset;
     background: #33291a;
+}
+
+.tracker-row.selected.monster {
+    background: #40251b;
+    border-left-color: var(--monster-bar);
 }
 
 .tracker-row.selected.swapping {

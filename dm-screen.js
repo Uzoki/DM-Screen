@@ -213,7 +213,7 @@ function render() {
     const showDown = i < sorted.length - 1 && sorted[i + 1].initiative === c.initiative;
 
     const li = document.createElement('li');
-    li.className = 'tracker-row' + (selectedIds.has(c.id) ? ' selected' + (swapMode ? ' swapping' : '') : '') + (c.isHidden ? ' row-hidden' : '');
+    li.className = 'tracker-row' + (selectedIds.has(c.id) ? ' selected' + (swapMode ? ' swapping' : '') : '') + (c.isHidden ? ' row-hidden' : '') + (combatantHasStatBlock(c) ? ' monster' : '');
     li.dataset.id = c.id;
     li.innerHTML = `
       <input class="row-ini" type="number" value="${escapeHtml(c.initiative)}" data-id="${c.id}" />
@@ -244,6 +244,14 @@ function render() {
 
   save();
   updateScrollNav();
+}
+
+// Updates which turn-order rows are colored as monsters (a monster = a combatant with a connected stat block)
+// without rebuilding the rows. Used when the imported stat blocks finish loading or are deleted.
+function refreshMonsterRows() {
+  document.querySelectorAll('#trackerList .tracker-row').forEach((row) => {
+    row.classList.toggle('monster', combatantHasStatBlock(combatants.find((c) => c.id === row.dataset.id)));
+  });
 }
 
 function renderRound() {
@@ -374,23 +382,35 @@ function toggleSelect(id) {
 // at the very bottom is the current one goes back to the top of the list and
 // adds one to the round counter.
 function selectNextCombatant() {
-  swapMode = false; // pressing it cancels a swap
+  selectNextInTurnOrder(() => true, 'There are no combatants yet');
+}
+
+// "Next monster" button: works exactly like "Next combatant", but skips every
+// combatant without a connected stat block. Going past the bottom of the list
+// to reach the next monster also adds one to the round counter.
+function selectNextMonster() {
+  selectNextInTurnOrder(combatantHasStatBlock, 'There are no monsters in the turn order');
+}
+
+// Shared by both buttons: selects the next combatant for which isCandidate is true.
+function selectNextInTurnOrder(isCandidate, emptyMessage) {
   const sorted = sortedCombatants();
-  if (sorted.length === 0) {
-    showToast('There are no combatants yet');
+  if (!sorted.some(isCandidate)) {
+    showToast(emptyMessage);
     return;
   }
+  swapMode = false; // pressing it cancels a swap
 
   let currentIndex = -1;
   sorted.forEach((c, i) => {
     if (selectedIds.has(c.id)) currentIndex = i; // the lowest selected one
   });
 
-  let nextIndex = currentIndex + 1;
+  let nextIndex = sorted.findIndex((c, i) => i > currentIndex && isCandidate(c));
   let wrapped = false;
-  if (nextIndex >= sorted.length) {
-    nextIndex = 0;
-    wrapped = currentIndex !== -1;
+  if (nextIndex === -1) {
+    nextIndex = sorted.findIndex(isCandidate);
+    wrapped = true;
   }
 
   selectedIds = new Set([sorted[nextIndex].id]);
@@ -3066,7 +3086,7 @@ function enrichCounterLabels(root) {
   });
 }
 
-// Pressing "Next combatant" gives that combatant its reaction back.
+// Pressing "Next combatant" or "Next monster" gives that combatant its reaction back.
 function resetReactionBoxes(combatant) {
   if (combatant && combatant.counters && combatant.counters.reactions) delete combatant.counters.reactions;
 }
@@ -6532,6 +6552,7 @@ async function loadImportedLibrary() {
   renderImportedLibrary();
   combatStatBlockKey = '';
   renderCombatStatBlocks();
+  refreshMonsterRows();
 }
 
 // ---- IMPORTED LIBRARY: Improved Initiative stat block -> this site's stat block layout ----
@@ -6916,6 +6937,7 @@ async function deleteImportedItems(kind, rawId) {
   renderImportedLibrary();
   combatStatBlockKey = '';
   renderCombatStatBlocks();
+  refreshMonsterRows();
   showToast(ids.length === 1 ? 'Deleted' : 'Deleted ' + ids.length + ' imported ' + noun + 's');
 }
 
@@ -8504,6 +8526,7 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('roundDown').addEventListener('click', decrementRound);
   document.getElementById('resetRoundBtn').addEventListener('click', resetRound);
   document.getElementById('nextCombatantBtn').addEventListener('click', selectNextCombatant);
+  document.getElementById('nextMonsterBtn').addEventListener('click', selectNextMonster);
 
   // Date tracker: year/month/day fields (typing directly)
   document.getElementById('dateYearInput').addEventListener('focusout', commitDateYearInput);
