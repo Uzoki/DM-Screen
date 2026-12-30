@@ -295,7 +295,7 @@ monsters-data.js  (Monsters — stat blocks in the 2024 layout; renders in the "
                    the same name really differ, the first keeps the plain title and the
                    other gets its source (or a number) in the title, and the id follows
                    the title: monster-aboleth, monster-aboleth-basic-rules, monster-archer-2.
-  4,729 monsters + 26 letter containers = 4,755 entries. See COMPLETE ID REFERENCE below.
+  4,739 monsters + 26 letter containers = 4,765 entries. See COMPLETE ID REFERENCE below.
 
 Top-level Reference-pane dropdown wrappers (for "see the X dropdown
 above" style links, already used inside rules-glossary-data.js):
@@ -716,7 +716,7 @@ to match" above). Includes group/category/letter container ids as well
 as individual entries — containers are real, clickable <details> targets
 too (e.g. lore-outer-planes is used as a link target elsewhere on the
 site), even though most links will point at individual entries.
-8,851 ids total, zero duplicates across the whole site.
+8,861 ids total, zero duplicates across the whole site.
 
 -----------------------------------------------------------------------
 RULES-GLOSSARY-DATA.JS  (172 entries, pattern: glossary-{term})
@@ -4862,8 +4862,8 @@ magic-item-eye-and-hand-of-vecna	Eye and Hand of Vecna
 magic-item-orb-of-dragonkind	Orb of Dragonkind
 
 -----------------------------------------------------------------------
-MONSTERS-DATA.JS  (4,755 entries: 26 A-Z letter containers, pattern
-monsters-letter-{a-z}, listed first below, then 4,729 monsters, pattern
+MONSTERS-DATA.JS  (4,765 entries: 26 A-Z letter containers, pattern
+monsters-letter-{a-z}, listed first below, then 4,739 monsters, pattern
 monster-{name}, sorted A-Z by title)
 -----------------------------------------------------------------------
 monsters-letter-a	A
@@ -5632,6 +5632,8 @@ monster-camel	Camel (2014)
 monster-camel-black-flag-srd	Camel (Black Flag SRD)
 monster-camel-monstrous-menagerie	Camel (Monstrous Menagerie)
 monster-canoloth	Canoloth
+monster-canoptek-doomstalker	Canoptek Doomstalker
+monster-canoptek-reanimator	Canoptek Reanimator
 monster-captain-othelstan	Captain Othelstan
 monster-capybear	Capybear
 monster-carbuncle	Carbuncle
@@ -7455,8 +7457,11 @@ monster-lion-black-flag-srd	Lion (Black Flag SRD)
 monster-lion-monstrous-menagerie	Lion (Monstrous Menagerie)
 monster-liosalfar	Liosalfar
 monster-liosalfar-tome-of-beasts-1-2023-edition	Liosalfar (Tome of Beasts 1 (2023 Edition))
+monster-living-acid-arrow	Living Acid Arrow
+monster-living-black-tentacles	Living Black Tentacles
 monster-living-cloudkill	Living Cloudkill
 monster-living-colossus	Living Colossus
+monster-living-horrid-wilting	Living Horrid Wilting
 monster-living-iron-statue	Living Iron Statue
 monster-living-shade	Living Shade
 monster-living-soot	Living Soot
@@ -7509,6 +7514,7 @@ monster-lurkana	Lurkana
 monster-lurrash	Lurrash
 monster-lycanthrope-werecrocodile	Lycanthrope, Werecrocodile
 monster-lycanthrope-wereotter	Lycanthrope, Wereotter
+monster-lychguard-dispersion-shield	Lychguard (Dispersion Shield)
 monster-lymarien	Lymarien
 monster-lymarien-swarm	Lymarien Swarm
 monster-lystrosaurus	Lystrosaurus
@@ -7662,6 +7668,7 @@ monster-mimic-black-flag-srd	Mimic (Black Flag SRD)
 monster-mimic-monstrous-menagerie	Mimic (Monstrous Menagerie)
 monster-mind-flayer	Mind Flayer
 monster-mind-flayer-arcanist	Mind Flayer Arcanist
+monster-mind-flayer-of-ellyn-taal	Mind Flayer of Ellyn'taal
 monster-mind-flayer-psion	Mind Flayer Psion
 monster-mind-flayer-thrall	Mind Flayer Thrall
 monster-mindrot-thrall	Mindrot Thrall
@@ -7816,6 +7823,7 @@ monster-necrohydra	Necrohydra
 monster-necromancer	Necromancer
 monster-necromancer-monstrous-menagerie	Necromancer (Monstrous Menagerie)
 monster-necromite-of-myrkul	Necromite of Myrkul
+monster-necron-warrior	Necron Warrior
 monster-necrophage-ghast	Necrophage Ghast
 monster-necrotech-bonecage-constrictor	Necrotech Bonecage Constrictor
 monster-necrotech-reaver	Necrotech Reaver
@@ -8608,6 +8616,7 @@ monster-sila	Sila
 monster-sildar-hallwinter	Sildar Hallwinter
 monster-silenal	Silenal
 monster-silent-crier	Silent Crier
+monster-silk-weaver	Silk Weaver
 monster-silver-dragon-wyrmling-5e-2024-rules	Silver Dragon Wyrmling
 monster-silver-dragon-wyrmling	Silver Dragon Wyrmling (2014)
 monster-silver-dragon-wyrmling-black-flag-srd	Silver Dragon Wyrmling (Black Flag SRD)
@@ -9109,6 +9118,7 @@ monster-uktarl-krannoc	Uktarl Krannoc
 monster-ulder-ravengard	Ulder Ravengard
 monster-ulitharid	Ulitharid
 monster-ulitharid-dotmm	Ulitharid (DotMM)
+monster-ulitharid-of-ellyn-taal	Ulitharid of Ellyn'taal
 monster-ulnorya	Ulnorya
 monster-ulquess	Ulquess
 monster-ulraelle	Ulraelle

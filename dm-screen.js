@@ -4257,9 +4257,8 @@ function commitStatEdit(input) {
 //     rollable. A loose modifier rolls a d20 plus that modifier.
 //   - the name of every spell on this site, and the name of every condition,
 //     becomes a link to its entry in the Reference pane.
-// Dice and conditions are always clickable. A spell name is a link only where
-// the text means the spell (see isSpellMention below), so "Fly 60 ft.", "dim
-// light" or "a shield" stay plain text. Matching ignores capitalization.
+// There are no exceptions or context rules: every match is clickable (matching
+// ignores capitalization and whole words only, like Improved Initiative).
 // This runs automatically on every stat block the moment it is built, so any
 // stat block added in the future gets it too.
 
@@ -4339,39 +4338,6 @@ function formatRollModifier(modifier) {
   return ' ' + (modifier > 0 ? '+' : '-') + ' ' + Math.abs(modifier);
 }
 
-// [text before, text after] a text node within its own paragraph, list item or table cell.
-function paragraphTextAround(node) {
-  const block = node.parentElement && node.parentElement.closest('p, li, td, th');
-  if (!block || block.firstChild === node && block.lastChild === node) return ['', ''];
-  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
-  const text = ['', ''];
-  let side = 0;
-  let n;
-  while ((n = walker.nextNode())) {
-    if (n === node) side = 1;
-    else text[side] += n.nodeValue;
-  }
-  return text.map((t) => t.replace(/\u2019/g, "'"));
-}
-
-// Words that show that a paragraph is about casting spells.
-const SPELL_CUE_REGEX = /\b(?:cast|casts|casting|spells?|spellcasting|cantrips?|at will|slots?)\b|\/day|\b\d(?:st|nd|rd|th)[- ]level\b/i;
-// Half names of "Blindness / Deafness" and "Enlarge / Reduce": plain words on their own.
-const SPELL_HALF_NAMES = /^(?:blindness|deafness|enlarge|reduce)$/i;
-
-// True when a spell name found in a stat block means the spell and not the ordinary word.
-// before / after: the text of the same paragraph around the name.
-function isSpellMention(before, name, after) {
-  if (/^\s+(?:spell|cantrip)s?\b/i.test(after)) return !(/^divination$/i.test(name) && /\b(?:an?|any)\s+$/i.test(before));
-  if (/\b(?:cast|casts|casting)\s+(?:(?:the|a|an|either|only)\s+)?$/i.test(before)) return true;
-  if (/\s/.test(name)) return true; // "ray of frost", "hold person"
-  if (SPELL_HALF_NAMES.test(name)) return false;
-  if (!SPELL_CUE_REGEX.test(before + ' ' + after)) return false;
-  // A single word must stand as an item in a list: "At will: light, fly (self only)".
-  if (before.trim() === '' && /^\s*\./.test(after)) return false;
-  return /(?:^|[,:;(\u2014\u2013]|\b(?:and|or|either))\s*$/i.test(before) && /^\s*(?:$|[,.;:()*]|(?:and|or)\b)/i.test(after);
-}
-
 // Finds the dice, spell names and condition names inside one piece of text
 // and wraps each in a clickable <span class="stat-click ...">.
 function enrichTextNode(node, refIndex, diceOnly, refsOnly) {
@@ -4402,13 +4368,8 @@ function enrichTextNode(node, refIndex, diceOnly, refsOnly) {
   if (!diceOnly && refIndex.regex) {
     const refRe = refIndex.regex;
     refRe.lastIndex = 0;
-    let around = null; // the text of the whole paragraph before and after this piece of text
     while ((m = refRe.exec(norm)) !== null) {
       const id = refIndex.targets.get(m[0].toLowerCase());
-      if (id && !refsOnly && id.indexOf('spell-') === 0) {
-        if (!around) around = paragraphTextAround(node);
-        if (!isSpellMention(around[0] + norm.slice(0, m.index), m[0], norm.slice(m.index + m[0].length) + around[1])) continue;
-      }
       if (id) found.push({ start: m.index, end: m.index + m[0].length, kind: 'ref', value: id });
     }
   }
