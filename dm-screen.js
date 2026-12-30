@@ -2949,7 +2949,9 @@ function buildCombatStatBlockEntryHtml(c) {
   const monsterTitle = getMonsterTitle(c.statBlockId);
   const baseName = String(c.name).replace(/\s+\d+$/, '').trim().toLowerCase();
   const showTitle = baseName !== monsterTitle.toLowerCase() && String(c.name).trim().toLowerCase() !== monsterTitle.toLowerCase();
-  const heading = escapeHtml(c.name) + (showTitle ? ' <span class="combat-statblock-monster">(' + escapeHtml(monsterTitle) + ')</span>' : '');
+  // "Goblin 1 (2014)" instead of "Goblin 1 (Goblin (2014))"
+  const titleNote = monsterTitle.toLowerCase().indexOf(baseName + ' (') === 0 ? monsterTitle.slice(baseName.length + 1) : '(' + monsterTitle + ')';
+  const heading = escapeHtml(c.name) + (showTitle ? ' <span class="combat-statblock-monster">' + escapeHtml(titleNote) + '</span>' : '');
   return (
     '<div class="combat-statblock-entry" data-combatant-id="' + escapeHtml(c.id) + '">' +
     '<h4 data-combatant-id="' + escapeHtml(c.id) + '" data-statblock-id="' + escapeHtml(c.statBlockId) + '">' + heading + '</h4>' +
@@ -4255,8 +4257,9 @@ function commitStatEdit(input) {
 //     rollable. A loose modifier rolls a d20 plus that modifier.
 //   - the name of every spell on this site, and the name of every condition,
 //     becomes a link to its entry in the Reference pane.
-// There are no exceptions or context rules: every match is clickable (matching
-// ignores capitalization and whole words only, like Improved Initiative).
+// Dice and conditions are always clickable. A spell name is a link only where
+// the text means the spell (see isSpellMention below), so "Fly 60 ft.", "dim
+// light" or "a shield" stay plain text. Matching ignores capitalization.
 // This runs automatically on every stat block the moment it is built, so any
 // stat block added in the future gets it too.
 
@@ -4336,6 +4339,39 @@ function formatRollModifier(modifier) {
   return ' ' + (modifier > 0 ? '+' : '-') + ' ' + Math.abs(modifier);
 }
 
+// [text before, text after] a text node within its own paragraph, list item or table cell.
+function paragraphTextAround(node) {
+  const block = node.parentElement && node.parentElement.closest('p, li, td, th');
+  if (!block || block.firstChild === node && block.lastChild === node) return ['', ''];
+  const walker = document.createTreeWalker(block, NodeFilter.SHOW_TEXT);
+  const text = ['', ''];
+  let side = 0;
+  let n;
+  while ((n = walker.nextNode())) {
+    if (n === node) side = 1;
+    else text[side] += n.nodeValue;
+  }
+  return text.map((t) => t.replace(/\u2019/g, "'"));
+}
+
+// Words that show that a paragraph is about casting spells.
+const SPELL_CUE_REGEX = /\b(?:cast|casts|casting|spells?|spellcasting|cantrips?|at will|slots?)\b|\/day|\b\d(?:st|nd|rd|th)[- ]level\b/i;
+// Half names of "Blindness / Deafness" and "Enlarge / Reduce": plain words on their own.
+const SPELL_HALF_NAMES = /^(?:blindness|deafness|enlarge|reduce)$/i;
+
+// True when a spell name found in a stat block means the spell and not the ordinary word.
+// before / after: the text of the same paragraph around the name.
+function isSpellMention(before, name, after) {
+  if (/^\s+(?:spell|cantrip)s?\b/i.test(after)) return !(/^divination$/i.test(name) && /\b(?:an?|any)\s+$/i.test(before));
+  if (/\b(?:cast|casts|casting)\s+(?:(?:the|a|an|either|only)\s+)?$/i.test(before)) return true;
+  if (/\s/.test(name)) return true; // "ray of frost", "hold person"
+  if (SPELL_HALF_NAMES.test(name)) return false;
+  if (!SPELL_CUE_REGEX.test(before + ' ' + after)) return false;
+  // A single word must stand as an item in a list: "At will: light, fly (self only)".
+  if (before.trim() === '' && /^\s*\./.test(after)) return false;
+  return /(?:^|[,:;(\u2014\u2013]|\b(?:and|or|either))\s*$/i.test(before) && /^\s*(?:$|[,.;:()*]|(?:and|or)\b)/i.test(after);
+}
+
 // Finds the dice, spell names and condition names inside one piece of text
 // and wraps each in a clickable <span class="stat-click ...">.
 function enrichTextNode(node, refIndex, diceOnly, refsOnly) {
@@ -4366,8 +4402,13 @@ function enrichTextNode(node, refIndex, diceOnly, refsOnly) {
   if (!diceOnly && refIndex.regex) {
     const refRe = refIndex.regex;
     refRe.lastIndex = 0;
+    let around = null; // the text of the whole paragraph before and after this piece of text
     while ((m = refRe.exec(norm)) !== null) {
       const id = refIndex.targets.get(m[0].toLowerCase());
+      if (id && !refsOnly && id.indexOf('spell-') === 0) {
+        if (!around) around = paragraphTextAround(node);
+        if (!isSpellMention(around[0] + norm.slice(0, m.index), m[0], norm.slice(m.index + m[0].length) + around[1])) continue;
+      }
       if (id) found.push({ start: m.index, end: m.index + m[0].length, kind: 'ref', value: id });
     }
   }
@@ -5526,18 +5567,18 @@ function randomizeAttitude() {
 }
 
 // ---- JUMP CALCULATOR ----
-// Based on the long jump / high jump rules, which are identical in the
-// 2014 and 2024 Player's Handbooks: your Strength score is your long
-// jump distance (with a running start), and 3 + your Strength modifier
-// is your high jump height (with a running start) — half either
-// without a running start. The modifier checkboxes below (feats,
-// subclass features, spell, magic item) are also all confirmed
-// unchanged between the two editions, with one exception: Second-Story
-// Work. The 2014 PHB only adds your Dexterity modifier to a running
-// jump; the 2024 PHB instead lets you calculate your jump using
-// Dexterity in place of Strength entirely — which is what the
-// "whichever is higher" logic below already does, so no change was
-// needed there for this update.
+// The base rules are the same in 2014 and 2024: your Strength score is
+// your long jump distance (with a running start), and 3 + your Strength
+// modifier is your high jump height (with a running start), half of
+// either without a running start. The "Rules" choice (#jumpEdition)
+// changes three modifiers:
+//   - Jump spell and Boots of Striding and Springing: in 2024, a fixed
+//     30-foot jump for 10 feet of movement, shown on its own line
+//     (#jumpFixed). In 2014, each one triples the jump distance.
+//   - Second-Story Work: in 2024, Dexterity may replace Strength. In
+//     2014, the Dexterity modifier is added to a running long jump.
+// Remarkable Athlete's and the Tiger totem's bonuses are 2014 features
+// and work with either choice.
 
 // Reads the height fields and returns the total height in decimal feet
 // (e.g. 5 feet 6 inches becomes 5.5).
@@ -5585,6 +5626,12 @@ function formatJumpNumber(value) {
   return Number.isInteger(rounded) ? String(rounded) : rounded.toFixed(1);
 }
 
+// Shows the texts that belong to the chosen rules and hides the others.
+function toggleJumpEditionTexts(edition) {
+  document.querySelectorAll('#dropJumping .jump-only-2024').forEach((el) => el.classList.toggle('hidden', edition !== '2024'));
+  document.querySelectorAll('#dropJumping .jump-only-2014').forEach((el) => el.classList.toggle('hidden', edition !== '2014'));
+}
+
 // Recalculates every jump result from the current Strength, Dexterity,
 // height, and checked modifiers, and writes the results into the page.
 function computeJump() {
@@ -5594,6 +5641,9 @@ function computeJump() {
   const dexScore = isNaN(dexRaw) ? 10 : dexRaw;
   const strMod = Math.floor((strScore - 10) / 2);
   const dexMod = Math.floor((dexScore - 10) / 2);
+
+  const edition = document.getElementById('jumpEdition').value === '2014' ? '2014' : '2024';
+  toggleJumpEditionTexts(edition);
 
   const tiger = document.getElementById('jumpTiger').checked;     // Barbarian Totem: Tiger (while raging)
   const champion = document.getElementById('jumpChampion').checked; // Fighter Champion: Remarkable Athlete
@@ -5608,7 +5658,7 @@ function computeJump() {
   // (ties default to Strength).
   let baseScore = strScore;
   let baseMod = strMod;
-  if (rogue && dexScore > strScore) {
+  if (edition === '2024' && rogue && dexScore > strScore) {
     baseScore = dexScore;
     baseMod = dexMod;
   }
@@ -5616,6 +5666,7 @@ function computeJump() {
   // --- Long jump ---
   let runningLong = baseScore;
   if (champion) runningLong += strMod; // Remarkable Athlete only boosts the running long jump
+  if (edition === '2014' && rogue) runningLong += dexMod; // Second-Story Work (2014) adds the Dexterity modifier
   if (tiger) runningLong += 10;        // Totem Spirit: Tiger adds a flat 10 feet (while raging)
 
   let standingLong = baseScore / 2;
@@ -5629,7 +5680,11 @@ function computeJump() {
   if (tiger) standingHigh += 3;        // ...to both running and standing high jumps
 
   // --- Multipliers that double/triple total jump distance ---
-  const multiplier = (monk ? 2 : 1) * (spell ? 3 : 1) * (boots ? 3 : 1);
+  // The spell and the boots only multiply in the 2014 rules; in the 2024
+  // rules they give a fixed jump on a separate line instead.
+  const triples = edition === '2014';
+  const multiplier = (monk ? 2 : 1) * (triples && spell ? 3 : 1) * (triples && boots ? 3 : 1);
+  document.getElementById('jumpFixed').classList.toggle('hidden', triples || !(spell || boots));
   runningLong *= multiplier;
   standingLong *= multiplier;
   runningHigh *= multiplier;
@@ -5928,19 +5983,21 @@ function rollGambling() {
 }
 
 // ---- DOWNTIME: PIT FIGHTING CALCULATOR ----
-// Three checks (Athletics, Acrobatics, Constitution + largest Hit
-// Die), each against its own randomly rolled DC of 5 + 2d10.
+// Three checks (Athletics, Acrobatics, Constitution + a roll of the
+// largest Hit Die), each against its own randomly rolled DC of 5 + 2d10.
 // 0/1/2/3 successes earn 0/50/100/200 gp.
 
 function rollPitFighting() {
   const athleticsMod = parseFloat(document.getElementById('pitAthleticsMod').value) || 0;
   const acrobaticsMod = parseFloat(document.getElementById('pitAcrobaticsMod').value) || 0;
   const conMod = parseFloat(document.getElementById('pitConMod').value) || 0;
+  const hitDie = parseInt(document.getElementById('pitHitDie').value, 10) || 8;
+  const hitDieRoll = rollDie(hitDie);
 
   const results = rollChecksAgainstDCs([
     { label: 'Athletics', mod: athleticsMod },
     { label: 'Acrobatics', mod: acrobaticsMod },
-    { label: 'Constitution', mod: conMod }
+    { label: `Constitution + d${hitDie} [${hitDieRoll}]`, mod: conMod + hitDieRoll }
   ]);
   const successes = results.filter((c) => c.success).length;
   const winnings = [0, 50, 100, 200][successes];
@@ -5953,13 +6010,13 @@ function rollPitFighting() {
 
 // ---- DOWNTIME: RESEARCH CALCULATOR ----
 // A single Intelligence check, boosted by gold spent (+1 per 100 gp
-// beyond the base 50 gp, capped at +6) and optionally rolled with
+// beyond the first 100 gp, capped at +6; the minimum is 50 gp) and optionally rolled with
 // Advantage if the character has library/sage access.
 
 function computeResearchGoldBonus() {
   const goldRaw = parseFloat(document.getElementById('researchGoldSpent').value);
   const gold = isNaN(goldRaw) ? 50 : goldRaw;
-  const bonus = Math.min(Math.max(0, Math.floor((gold - 50) / 100)), 6);
+  const bonus = Math.min(Math.max(0, Math.floor((gold - 100) / 100)), 6);
   document.getElementById('researchGoldBonus').textContent = '+' + bonus;
   return bonus;
 }
@@ -6418,6 +6475,11 @@ function findSiteMonsterId(name, source) {
   return getSiteNameIndex().monstersBySource.get(normalizeNameKey(name) + '|' + normalizeSourceKey(source)) || null;
 }
 
+// A library stat block is already on the site if the name and source match, or if it is the same creature under another source name.
+function isAlreadyOnSite(sb) {
+  return !!(findSiteMonsterId(sb.Name, sb.Source) || findEquivalentSiteMonsterId(sb));
+}
+
 function getSiteNameIndex() {
   if (siteNameIndex) return siteNameIndex;
   const monsters = new Map();          // normalised title -> id
@@ -6440,10 +6502,17 @@ function getSiteNameIndex() {
         const sourceKey = normalizeSourceKey(source);
         const titleMatch = /^(.*?)\s*\((.+)\)$/.exec(String(entry.title));
         const names = [key];
+        // "Goblin (2014)" has the plain name "Goblin" as its combatName, and an import calls it that.
+        if (entry.combatName) names.push(normalizeNameKey(entry.combatName));
         if (titleMatch && source && normalizeSourceKey(titleMatch[2]) === sourceKey) names.push(normalizeNameKey(titleMatch[1]));
         names.forEach((n) => {
           if (!n) return;
           if (!monstersBySource.has(n + '|' + sourceKey)) monstersBySource.set(n + '|' + sourceKey, entry.id);
+          // importSource: how the source of this stat block is written in the Improved Initiative library ("" = left empty).
+          if (entry.importSource !== undefined) {
+            const importKey = n + '|' + normalizeSourceKey(entry.importSource);
+            if (!monstersBySource.has(importKey)) monstersBySource.set(importKey, entry.id);
+          }
           if (!monstersByName.has(n)) monstersByName.set(n, []);
           if (monstersByName.get(n).indexOf(entry.id) === -1) monstersByName.get(n).push(entry.id);
         });
@@ -6570,6 +6639,12 @@ const CR_TABLE = {
 
 // One ability / trait / action: the name (with its usage note in brackets, like the rest of the site), then
 // the text. A second line of text becomes its own paragraph.
+function importedTextHtml(text) {
+  return escapeHtml(text)
+    .replace(/\*\*([^*]+)\*\*/g, '<strong>$1</strong>')
+    .replace(/\*\*/g, '');
+}
+
 function importedPowerHtml(power) {
   const name = String(power.Name == null ? '' : power.Name).trim().replace(/[.:]+$/, '');
   const usage = String(power.Usage == null ? '' : power.Usage).trim();
@@ -6579,8 +6654,8 @@ function importedPowerHtml(power) {
     .map((line) => line.trim())
     .filter(Boolean);
   if (lines.length === 0) return '<p><strong><em>' + heading + '.</em></strong></p>';
-  let html = '<p><strong><em>' + heading + '.</em></strong> ' + escapeHtml(lines[0]) + '</p>';
-  for (let i = 1; i < lines.length; i++) html += '<p>' + escapeHtml(lines[i]) + '</p>';
+  let html = '<p><strong><em>' + heading + '.</em></strong> ' + importedTextHtml(lines[0]) + '</p>';
+  for (let i = 1; i < lines.length; i++) html += '<p>' + importedTextHtml(lines[i]) + '</p>';
   return html;
 }
 
@@ -6594,7 +6669,7 @@ function statBlockToHtml(raw) {
 
   // Saving throws come as { Name: "Wis" or "Wisdom", Modifier: 7 }.
   const saves = {};
-  arr(sb.Saves).forEach((s) => {
+  arr(sb.Saves).concat(arr(sb.SavingThrows)).forEach((s) => {
     if (s && s.Name != null) saves[String(s.Name).trim().slice(0, 3).toLowerCase()] = toNumber(s.Modifier, 0);
   });
 
@@ -6631,11 +6706,14 @@ function statBlockToHtml(raw) {
     ['Str', 'Dex', 'Con'].map(cell).join('') + '</tr><tr>' + ['Int', 'Wis', 'Cha'].map(cell).join('') + '</tr></tbody></table>'
   );
 
-  const skills = arr(sb.Skills).filter((s) => s && s.Name != null);
+  const cutOffSkills = { sleight: 'Sleight of Hand', animal: 'Animal Handling' };
+  const skills = arr(sb.Skills)
+    .filter((s) => s && s.Name != null && String(s.Name).trim())
+    .map((s) => ({ Name: cutOffSkills[String(s.Name).trim().toLowerCase()] || s.Name, Modifier: toNumber(s.Modifier, null) }));
   if (skills.length) {
     html.push(
       '<p><strong>Skills</strong> ' +
-      escapeHtml(skills.map((s) => titleCaseWords(s.Name) + ' ' + signedNumber(toNumber(s.Modifier, 0))).join(', ')) + '</p>'
+      escapeHtml(skills.map((s) => titleCaseWords(s.Name) + (s.Modifier === null ? '' : ' ' + signedNumber(s.Modifier))).join(', ')) + '</p>'
     );
   }
 
@@ -6657,7 +6735,7 @@ function statBlockToHtml(raw) {
   const senses = arr(sb.Senses).map(ucFirst).filter(Boolean);
   if (!senses.some((s) => /passive/i.test(s))) {
     const perception = skills.find((s) => /^perception$/i.test(String(s.Name).trim()));
-    const bonus = perception ? toNumber(perception.Modifier, 0) : modOf(score('Wis'));
+    const bonus = perception && perception.Modifier !== null ? perception.Modifier : modOf(score('Wis'));
     senses.push('Passive Perception ' + (10 + bonus));
   }
   html.push('<p><strong>Senses</strong> ' + escapeHtml(senses.join('; ')) + '</p>');
@@ -6691,6 +6769,8 @@ function statBlockToHtml(raw) {
   section('Reactions', sb.Reactions);
   section('Legendary Actions', sb.LegendaryActions);
   section('Mythic Actions', sb.MythicActions);
+  section('Lair Actions', sb.LairActions);
+  section('Regional Effects', sb.RegionalEffects);
 
   const description = str(sb.Description)
     .split(/\r?\n/)
@@ -6698,7 +6778,7 @@ function statBlockToHtml(raw) {
     .filter(Boolean);
   if (description.length) {
     html.push('<h4>Description</h4>');
-    description.forEach((line) => html.push('<p>' + escapeHtml(line) + '</p>'));
+    description.forEach((line) => html.push('<p>' + importedTextHtml(line) + '</p>'));
   }
 
   const source = str(sb.Source).trim();
@@ -6742,9 +6822,9 @@ function spellToHtml(raw) {
     .map((line) => line.trim())
     .filter(Boolean)
     .forEach((line) => {
-      const higher = /^(At Higher Levels?\.?)\s*(.*)$/i.exec(line);
-      if (higher) parts.push('<p><strong>' + escapeHtml(higher[1]) + '</strong> ' + escapeHtml(higher[2]) + '</p>');
-      else parts.push('<p>' + escapeHtml(line) + '</p>');
+      const higher = /^\**(At Higher Levels?)\**\s*[.:]?\**\s*(.*)$/i.exec(line);
+      if (higher) parts.push('<p><strong>' + escapeHtml(higher[1]) + '.</strong> ' + importedTextHtml(higher[2]) + '</p>');
+      else parts.push('<p>' + importedTextHtml(line) + '</p>');
     });
 
   const classes = (Array.isArray(sp.Classes) ? sp.Classes : []).map((c) => String(c).trim()).filter(Boolean);
@@ -7410,7 +7490,7 @@ function analyseConflicts(plan) {
   const site = getSiteNameIndex();
   const conflicts = { creatures: [], spells: [], encounters: [], any: false };
   plan.creatures.forEach((c) => {
-    if (findSiteMonsterId(c.sb.Name, c.sb.Source)) conflicts.creatures.push(c.sb.Name);
+    if (isAlreadyOnSite(c.sb)) conflicts.creatures.push(c.sb.Name);
   });
   plan.spells.forEach((s) => {
     if (site.spells.has(normalizeNameKey(s.sp.Name))) conflicts.spells.push(s.sp.Name);
@@ -7466,16 +7546,19 @@ async function applyImportPlan(plan, decisions) {
 
   // 1. library stat blocks and spells
   plan.creatures.forEach((c) => {
-    const conflicts = !!findSiteMonsterId(c.sb.Name, c.sb.Source);
+    const conflicts = isAlreadyOnSite(c.sb);
     if (conflicts && decisions.creatures !== 'add') {
       result.creaturesSkipped += 1;
       return;
     }
-    const record = Object.assign({}, c.sb, { Id: c.id, Name: c.sb.Name, LastUpdateMs: stamp });
-    if (newCreatures.has(c.id)) result.creaturesUpdated.push(c.sb.Name);
+    // The id may already belong to a differently named stat block that came from a saved encounter: keep both.
+    const holder = newCreatures.get(c.id);
+    const id = holder && normalizeNameKey(holder.Name) !== normalizeNameKey(c.sb.Name) ? c.id + '_' + statBlockContentHash(c.sb) : c.id;
+    const record = Object.assign({}, c.sb, { Id: id, Name: c.sb.Name, LastUpdateMs: stamp });
+    if (newCreatures.has(id)) result.creaturesUpdated.push(c.sb.Name);
     else result.creaturesAdded.push(c.sb.Name);
-    newCreatures.set(c.id, record);
-    puts.push({ key: 'Creatures.' + c.id, value: record });
+    newCreatures.set(id, record);
+    puts.push({ key: 'Creatures.' + id, value: record });
   });
   plan.spells.forEach((s) => {
     const conflicts = site.spells.has(normalizeNameKey(s.sp.Name));
@@ -7528,7 +7611,7 @@ async function applyImportPlan(plan, decisions) {
     let id = hashToId.get(hash);
     if (!id) {
       let candidate = String(sb.Id || makeIIId(name));
-      if (newCreatures.has(candidate)) candidate = candidate + '_' + hash;
+      if (newCreatures.has(candidate) || plan.creatures.has(candidate)) candidate = candidate + '_' + hash;
       id = candidate;
       const record = Object.assign({}, sb, { Id: id, Name: name || id, LastUpdateMs: stamp });
       newCreatures.set(id, record);
@@ -7872,7 +7955,7 @@ function buildResultSpec(result, problems, plan) {
   nameLines(result.players, (n) => n + ': AC and max HP remembered', (c) => c + ' players: AC and max HP remembered').forEach((l) => lines.push(l));
 
   const notes = [];
-  if (result.creaturesSkipped > 0) notes.push(plural(result.creaturesSkipped, 'stat block', 'stat blocks') + ' skipped (the same name and source already exist on the site)');
+  if (result.creaturesSkipped > 0) notes.push(plural(result.creaturesSkipped, 'stat block', 'stat blocks') + ' skipped (already on the site)');
   if (result.spellsSkipped > 0) notes.push(plural(result.spellsSkipped, 'spell', 'spells') + ' skipped (the name already exists on the site)');
   if (result.encountersSkipped.length > 0) notes.push(plural(result.encountersSkipped.length, 'saved encounter', 'saved encounters') + ' skipped (the name already exists)');
   if (result.encountersEmpty.length > 0) notes.push(plural(result.encountersEmpty.length, 'saved encounter', 'saved encounters') + ' skipped (no usable combatants): ' + limitedLines(result.encountersEmpty, 3).join(', '));
@@ -7925,7 +8008,7 @@ function buildPreviewSpec(plan, conflicts, problems) {
     blocks.push({
       type: 'choice',
       name: 'creatures',
-      title: plural(conflicts.creatures.length, 'stat block already exists', 'stat blocks already exist') + ' on the site (same name and same source)',
+      title: plural(conflicts.creatures.length, 'stat block already exists', 'stat blocks already exist') + ' on the site (same name, and the same source or the same stats)',
       lines: conflicts.creatures.length <= REPORT_LIST_LIMIT ? conflicts.creatures : [],
       options: [
         { value: 'skip', label: 'Skip them' },
@@ -8707,7 +8790,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
   // Jump calculator: ability scores and most modifier checkboxes just
   // trigger a recalculation.
-  ['jumpStr', 'jumpDex', 'jumpTiger', 'jumpChampion', 'jumpMonk', 'jumpSpell', 'jumpFeat', 'jumpBoots']
+  ['jumpEdition', 'jumpStr', 'jumpDex', 'jumpTiger', 'jumpChampion', 'jumpMonk', 'jumpSpell', 'jumpFeat', 'jumpBoots']
     .forEach((id) => {
       document.getElementById(id).addEventListener('input', computeJump);
       document.getElementById(id).addEventListener('change', computeJump);
