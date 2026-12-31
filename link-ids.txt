@@ -85,6 +85,16 @@ lore-data.js
     lore-spell-schools, lore-outer-planes, lore-upper-planes
   Individual planes:        plane-{name}, e.g. plane-material,
                              plane-feywild, plane-shadowfell, plane-abyss
+                             Layers, gate-towns and planar cities use the
+                             same pattern: plane-avernus, plane-sigil,
+                             plane-automata, plane-city-of-brass
+  Domains of Dread:          domain-{name}, e.g. domain-barovia
+  Gods:                      deity-{name}, e.g. deity-bane, deity-zeus
+  Powers that are not gods:  power-{name}, e.g. power-asmodeus,
+                             power-orcus, power-titania
+  Planar peoples:            people-{name}, e.g. people-devils
+  Cosmic history:            history-{name}, e.g. history-blood-war
+  Paths and landmarks:       landmark-{name}, e.g. landmark-river-styx
   Individual creature types: creature-type-{name}, e.g.
                              creature-type-humanoid, creature-type-undead
   Individual spell schools:  spell-school-{name}, e.g.
@@ -446,6 +456,24 @@ DECISIONS MADE IN THE 2024/2014 RULES CHECK (all data files)
 - Entries that are not official are labelled "Homebrew" in their own text. A plain
   mention always goes to the official entry.
 
+LINKS INSIDE THE LORE SECTION
+- Links in planes, gods, powers, peoples, history and landmarks go to
+  other Lore pages. No links to rules, conditions, spells or classes.
+  Creature Types and Spell Schools keep their rules and spell links.
+- A named creature with a stat block links to it (mind flayer, marilith,
+  djinn). A named being with its own Lore page links to that page
+  (Zariel -> power-zariel); the page links on to the stat block.
+- Groups without one stat block link to the people page: devils, demons,
+  yugoloths, modrons, slaadi, githyanki, githzerai, genies, angels.
+- Proper nouns link every time, creatures and peoples once per page.
+  An entry never links to itself.
+- Hades: the plane is plane-hades, the god is deity-hades.
+  Phlegethos (Nine Hells) and Phlegethon (Pandemonium) are different.
+  Tyr, Oghma, Silvanus, Surtur and Thrym have one page each, shared by
+  the Forgotten Realms, giant, Norse and Celtic lists.
+- Not linked: a god's name used as an ordinary word, "nightmares" meaning
+  bad dreams, "a centaur-like demon", Balor the king in the Lugh myth.
+
 WHICH ID FAMILY TO USE
 - Mundane gear, weapons, armor, tools, mounts, vehicles, packs, foci, weapon
   properties and weapon masteries  ->  equipment-*   (items-data.js)
@@ -716,7 +744,7 @@ to match" above). Includes group/category/letter container ids as well
 as individual entries — containers are real, clickable <details> targets
 too (e.g. lore-outer-planes is used as a link target elsewhere on the
 site), even though most links will point at individual entries.
-8,861 ids total, zero duplicates across the whole site.
+9,497 ids total, zero duplicates across the whole site.
 
 -----------------------------------------------------------------------
 RULES-GLOSSARY-DATA.JS  (172 entries, pattern: glossary-{term})
@@ -914,45 +942,682 @@ condition-stunned	Stunned
 condition-unconscious	Unconscious
 
 -----------------------------------------------------------------------
-LORE-DATA.JS  (60 entries: lore-{group}, plane-{name},
-creature-type-{name}, spell-school-{name})
+LORE-DATA.JS  (696 entries: lore-{group}, plane-{name}, domain-{name},
+deity-{name}, power-{name}, people-{name}, history-{name},
+landmark-{name}, creature-type-{name}, spell-school-{name})
 -----------------------------------------------------------------------
 lore-planes	Planes
 lore-inner-planes	Inner Planes
 plane-air	Elemental Plane of Air
+plane-citadel-of-ice-and-steel	The Citadel of Ice and Steel
 plane-earth	Elemental Plane of Earth
+plane-great-dismal-delve	The Great Dismal Delve
 plane-fire	Elemental Plane of Fire
+plane-city-of-brass	The City of Brass
 plane-water	Elemental Plane of Water
+plane-citadel-of-ten-thousand-pearls	The Citadel of Ten Thousand Pearls
 plane-positive-energy	Positive Energy Plane
 plane-negative-energy	Negative Energy Plane
+plane-elemental-chaos	The Elemental Chaos
+lore-border-elemental	Border Elemental Planes
+plane-frostfell	The Frostfell (Plane of Ice)
+plane-fountains-of-creation	The Fountains of Creation (Plane of Magma)
+plane-great-conflagration	The Great Conflagration (Plane of Ash)
+plane-swamp-of-oblivion	The Swamp of Oblivion (Plane of Ooze)
+plane-lightning	Quasi-Elemental Plane of Lightning
+plane-radiance	Quasi-Elemental Plane of Radiance
+plane-minerals	Quasi-Elemental Plane of Minerals
+plane-steam	Quasi-Elemental Plane of Steam
+plane-salt	Quasi-Elemental Plane of Salt
+plane-dust	Quasi-Elemental Plane of Dust
+plane-ash	Quasi-Elemental Plane of Ash
+plane-vacuum	Quasi-Elemental Plane of Vacuum
 lore-transitive-planes	Transitive Planes
 plane-astral	Astral Plane
+plane-silver-void-dead-gods	The Dead Gods of the Astral Sea
 plane-ethereal	Ethereal Plane
+plane-border-ethereal	The Border Ethereal
+plane-deep-ethereal	The Deep Ethereal
+plane-demiplanes	Demiplanes
 lore-material-echoes	Material Plane & Echoes
 plane-material	Material Plane
 plane-feywild	Feywild
+plane-seelie-court	The Seelie Court
+plane-unseelie-court	The Unseelie Court
+plane-fey-domains	Domains of Delight
 plane-shadowfell	Shadowfell
+plane-letherna	Letherna and the Fortress of Memories
+plane-evernight	Evernight
+lore-domains-of-dread	The Domains of Dread
+domain-barovia	Barovia
+domain-bluetspur	Bluetspur
+domain-borca	Borca
+domain-carnival	The Carnival
+domain-darkon	Darkon
+domain-dementlieu	Dementlieu
+domain-falkovnia	Falkovnia
+domain-harakir	Har'Akir
+domain-hazlan	Hazlan
+domain-icath	I'Cath
+domain-kalakeri	Kalakeri
+domain-kartakass	Kartakass
+domain-lamordia	Lamordia
+domain-mordent	Mordent
+domain-richemulot	Richemulot
+domain-tepest	Tepest
+domain-valachan	Valachan
+domain-house-of-lament	The House of Lament
+domain-cyre-1313	Cyre 1313, the Mourning Rail
+domain-forlorn	Forlorn
+domain-ghastria	Ghastria
+domain-ghenna	G'henna
+domain-invidia	Invidia
+domain-keening	Keening
+domain-klorr	Klorr
+domain-markovia	Markovia
+domain-nightmare-lands	The Nightmare Lands
+domain-niranjan	Niranjan
+domain-nova-vaasa	Nova Vaasa
+domain-odaire	Odaire
+domain-riders-bridge	The Rider's Bridge
+domain-risibilos	Risibilos
+domain-scaena	Scaena
+domain-sea-of-sorrows	The Sea of Sorrows
+domain-shadowlands	The Shadowlands
+domain-sithicus	Sithicus
+domain-innsmouth	Innsmouth
+domain-souragne	Souragne
+domain-staunton-bluffs	Staunton Bluffs
+domain-tovag	Tovag
+domain-vhage-agency	The Vhage Agency
+domain-zherisia	Zherisia
 lore-outer-planes	Outer Planes
 lore-upper-planes	Upper Planes
 plane-mount-celestia	Mount Celestia
+plane-lunia	Lunia (1st Layer of Mount Celestia)
+plane-mercuria	Mercuria (2nd Layer of Mount Celestia)
+plane-venya	Venya (3rd Layer of Mount Celestia)
+plane-solania	Solania (4th Layer of Mount Celestia)
+plane-mertion	Mertion (5th Layer of Mount Celestia)
+plane-jovar	Jovar (6th Layer of Mount Celestia)
+plane-chronias	Chronias (7th Layer of Mount Celestia)
 plane-bytopia	Bytopia
+plane-dothion	Dothion (Upper Layer of Bytopia)
+plane-shurrock	Shurrock (Lower Layer of Bytopia)
 plane-elysium	Elysium
+plane-amoria	Amoria (1st Layer of Elysium)
+plane-eronia	Eronia (2nd Layer of Elysium)
+plane-belierin	Belierin (3rd Layer of Elysium)
+plane-thalasia	Thalasia (4th Layer of Elysium)
 plane-beastlands	The Beastlands
+plane-krigala	Krigala (1st Layer of the Beastlands)
+plane-brux	Brux (2nd Layer of the Beastlands)
+plane-karasuthra	Karasuthra (3rd Layer of the Beastlands)
 plane-arborea	Arborea
+plane-arvandor	Arvandor (1st Layer of Arborea)
+plane-aquallor	Aquallor (2nd Layer of Arborea)
+plane-mithardir	Mithardir (3rd Layer of Arborea)
 plane-ysgard	Ysgard
+plane-ysgard-layer	Ysgard Proper (1st Layer of Ysgard)
+plane-muspelheim	Muspelheim (2nd Layer of Ysgard)
+plane-nidavellir	Nidavellir (3rd Layer of Ysgard)
 plane-arcadia	Arcadia
+plane-abellio	Abellio (1st Layer of Arcadia)
+plane-buxenus	Buxenus (2nd Layer of Arcadia)
+plane-menausus	Menausus (Lost Layer of Arcadia)
 lore-lower-planes	Lower Planes
 plane-nine-hells	The Nine Hells (Baator)
+plane-avernus	Avernus (1st Layer of the Nine Hells)
+plane-dis	Dis (2nd Layer of the Nine Hells)
+plane-minauros	Minauros (3rd Layer of the Nine Hells)
+plane-phlegethos	Phlegethos (4th Layer of the Nine Hells)
+plane-stygia	Stygia (5th Layer of the Nine Hells)
+plane-malbolge	Malbolge (6th Layer of the Nine Hells)
+plane-maladomini	Maladomini (7th Layer of the Nine Hells)
+plane-cania	Cania (8th Layer of the Nine Hells)
+plane-nessus	Nessus (9th Layer of the Nine Hells)
 plane-gehenna	Gehenna
+plane-khalas	Khalas (1st Layer of Gehenna)
+plane-chamada	Chamada (2nd Layer of Gehenna)
+plane-mungoth	Mungoth (3rd Layer of Gehenna)
+plane-krangath	Krangath (4th Layer of Gehenna)
 plane-hades	Hades (The Gray Waste)
+plane-oinos	Oinos (1st Layer of Hades)
+plane-niflheim	Niflheim (2nd Layer of Hades)
+plane-pluton	Pluton (3rd Layer of Hades)
 plane-carceri	Carceri
+plane-othrys	Othrys (1st Layer of Carceri)
+plane-cathrys	Cathrys (2nd Layer of Carceri)
+plane-minethys	Minethys (3rd Layer of Carceri)
+plane-colothys	Colothys (4th Layer of Carceri)
+plane-porphatys	Porphatys (5th Layer of Carceri)
+plane-agathys	Agathys (6th Layer of Carceri)
 plane-abyss	The Abyss
+plane-pazunia	Layer 1: Pazunia, the Plain of Infinite Portals
+plane-drillers-hives	Layer 2: Driller's Hives
+plane-forgotten-land	Layer 3: The Forgotten Land
+plane-grand-abyss	Layer 4: The Grand Abyss
+plane-wormblood	Layer 5: Wormblood
+plane-realm-of-a-million-eyes	Layer 6: The Realm of a Million Eyes
+plane-phantom-plane	Layer 7: The Phantom Plane
+plane-skin-shedder	Layer 8: The Skin-shedder
+plane-burningwater	Layer 9: Burningwater
+plane-that-hellhole	Layer 10: That Hellhole
+plane-molrat	Layer 11: Molrat
+plane-twelvetrees	Layer 12: Twelvetrees
+plane-blood-tor	Layer 13: Blood Tor
+plane-steaming-fen	Layer 14: The Steaming Fen
+plane-deaths-reward	Layer 17: Death's Reward
+plane-sixth-pyre	Layer 21: The Sixth Pyre
+plane-iron-wastes	Layer 23: The Iron Wastes
+plane-malignebula	Layer 27: Malignebula
+plane-sholo-tovoth	Layer 32: Sholo-Tovoth, the Fields of Consumption
+plane-azzagrat	Layers 45 to 47: Azzagrat
+plane-ocean-of-tears	Layer 48: The Ocean of Tears
+plane-shaddonon	Layer 49: Shaddonon
+plane-vorganund	Layer 52: Vorganund
+plane-phage-breeding-grounds	Layer 53: The Phage Breeding Grounds
+plane-torturous-truth	Layer 57: Torturous Truth
+plane-demonweb	Layer 66: The Demonweb Pits
+plane-heaving-hills	Layer 67: The Heaving Hills
+plane-swallowed-void	Layer 68: The Swallowed Void
+plane-gibbering-hollow	Layer 69: The Gibbering Hollow
+plane-ice-floe	Layer 70: The Ice Floe
+plane-spirac	Layer 71: Spirac
+plane-darklight	Layer 72: Darklight
+plane-wells-of-darkness	Layer 73: The Wells of Darkness
+plane-smaragd	Layer 74: Smaragd
+plane-gates-of-heaven	Layer 77: The Gates of Heaven
+plane-emessu-tunnels	Layer 79: The Emessu Tunnels
+plane-blood-shallows	Layer 81: The Blood Shallows
+plane-gaping-maw	Layer 88: The Gaping Maw
+plane-shadowsea	Layer 89: The Shadowsea
+plane-guttering-grove	Layer 90: The Guttering Grove
+plane-ulgurshek	Layer 92: Ulgurshek
+plane-abyss-99	Layer 99 (unnamed)
+plane-the-barrens	Layer 100: The Barrens
+plane-mind-of-evil	Layer 111: The Mind of Evil
+plane-thanatos	Layer 113: Thanatos
+plane-slugbed	Layer 128: Slugbed
+plane-outcasts-end	Layer 137: Outcasts' End
+plane-lifebane	Layer 142: Lifebane
+plane-torrent	Layer 148: Torrent
+plane-hollows-heart	Layer 176: Hollow's Heart
+plane-writhing-realm	Layer 177: The Writhing Realm
+plane-rotting-plain	Layer 181: The Rotting Plain
+plane-fountain-of-screams	Layer 191: The Fountain of Screams
+plane-vulgarea	Layer 193: Vulgarea
+plane-shedaklah	Layer 222: Shedaklah, the Slime Pits
+plane-offalmound	Layer 223: Offalmound
+plane-dreaming-gulf	Layer 230: The Dreaming Gulf
+plane-palpitatia	Layer 241: Palpitatia
+plane-scalding-sea	Layer 245: The Scalding Sea
+plane-hidden-layer	Layer 248: The Hidden Layer
+plane-durao	Layer 274: Durao
+plane-belistor	Layer 277: Belistor
+plane-sighing-cliffs	Layer 297: The Sighing Cliffs
+plane-feng-tu	Layer 300: Feng-Tu
+plane-sulfanorum	Layer 303: The Sulfanorum
+plane-gorrisons-grasp	Layer 313: Gorrison's Grasp
+plane-broken-scale	Layer 333: The Broken Scale
+plane-black-blizzard	Layer 340: The Black Blizzard
+plane-indifference	Layer 348: The Fortress of Indifference
+plane-arc-of-eternity	Layer 359: The Arc of Eternity
+plane-gallenshu	Layer 377: The Plains of Gallenshu
+plane-hungry-tarns	Layer 380: The Hungry Tarns
+plane-worm-realm	Layer 399: The Worm Realm
+plane-woeful-escarand	Layer 400: Woeful Escarand
+plane-rainless-waste	Layer 403: The Rainless Waste
+plane-white-kingdom	Layer 421: The White Kingdom
+plane-death-dells	Layer 422: The Death Dells
+plane-galun-khur	Layer 423: Galun-Khur
+plane-abyss-444	Layer 444 (unnamed)
+plane-ahriman-abad	Layer 452: Ahriman-abad
+plane-androlynne	Layer 471: Androlynne
+plane-guttlevetch	Layer 480: Guttlevetch
+plane-lair-of-the-beast	Layer 487: The Lair of the Beast and the Mansion of the Rake
+plane-noisome-vale	Layer 489: The Noisome Vale
+plane-abyss-492	Layer 492 (unnamed)
+plane-steeping-isle	Layer 493: The Steeping Isle
+plane-carroristo	Layer 499: Carroristo
+plane-abyss-500	Layer 500 (unnamed)
+plane-torremor	Layer 503: Torremor
+plane-occipitus	Layer 507: Occipitus
+plane-melantholep	Layer 518: Melantholep
+plane-pierced-men	Layer 519: The March of the Pierced Men
+plane-shatterstone	Layer 524: Shatterstone
+plane-molor	Layer 528: Molor, the Stinking Realm
+plane-vudra	Layer 531: Vudra
+plane-garavond	Layer 548: Garavond
+plane-forest-of-living-tongues	Layer 550: The Forest of Living Tongues
+plane-fleshforges	Layer 558: The Fleshforges
+plane-soulfreeze	Layer 566: Soulfreeze
+plane-shendilavri	Layer 570: Shendilavri
+plane-prison-of-the-mad-god	Layer 586: The Prison of the Mad God
+plane-goranthis	Layer 597: Goranthis
+plane-endless-maze	Layer 600: The Endless Maze
+plane-conflagratum	Layer 601: Conflagratum
+plane-vallashan	Layer 628: Vallashan
+plane-caverns-of-the-skull	Layer 643: The Caverns of the Skull
+plane-nethuria	Layer 651: Nethuria
+plane-rift-of-corrosion	Layer 652: The Rift of Corrosion
+plane-zionyn	Layer 663: Zionyn
 plane-pandemonium	Pandemonium
+plane-pandesmos	Pandesmos (1st Layer of Pandemonium)
+plane-cocytus	Cocytus (2nd Layer of Pandemonium)
+plane-phlegethon	Phlegethon (3rd Layer of Pandemonium)
+plane-agathion	Agathion (4th Layer of Pandemonium)
 plane-acheron	Acheron
+plane-avalas	Avalas (1st Layer of Acheron)
+plane-thuldanin	Thuldanin (2nd Layer of Acheron)
+plane-tintibulus	Tintibulus (3rd Layer of Acheron)
+plane-ocanthus	Ocanthus (4th Layer of Acheron)
 lore-neutral-planes	Neutral & Other Outer Planes
 plane-outlands	The Outlands & Sigil
+plane-sigil	Sigil, the City of Doors
+plane-spire	The Spire
+plane-automata	Automata (Gate-Town to Mechanus)
+plane-bedlam	Bedlam (Gate-Town to Pandemonium)
+plane-curst	Curst (Gate-Town to Carceri)
+plane-ecstasy	Ecstasy (Gate-Town to Elysium)
+plane-excelsior	Excelsior (Gate-Town to Mount Celestia)
+plane-faunel	Faunel (Gate-Town to the Beastlands)
+plane-fortitude	Fortitude (Gate-Town to Arcadia)
+plane-glorium	Glorium (Gate-Town to Ysgard)
+plane-hopeless	Hopeless (Gate-Town to Hades)
+plane-plague-mort	Plague-Mort (Gate-Town to the Abyss)
+plane-ribcage	Ribcage (Gate-Town to the Nine Hells)
+plane-rigus	Rigus (Gate-Town to Acheron)
+plane-sylvania	Sylvania (Gate-Town to Arborea)
+plane-torch	Torch (Gate-Town to Gehenna)
+plane-tradegate	Tradegate (Gate-Town to Bytopia)
+plane-xaos	Xaos (Gate-Town to Limbo)
 plane-mechanus	Mechanus
+plane-regulus	Regulus
 plane-limbo	Limbo
+plane-spawning-stone	The Spawning Stone
+plane-githzerai-monasteries	The Githzerai Monasteries
+plane-far-realm	The Far Realm
+lore-gods	Gods
+lore-gods-core	Core and Greyhawk Gods
+deity-avandra	Avandra
+deity-beory	Beory
+deity-boccob	Boccob
+deity-celestian	Celestian
+deity-ehlonna	Ehlonna
+deity-erathis	Erathis
+deity-erythnul	Erythnul
+deity-fharlanghn	Fharlanghn
+deity-heironeous	Heironeous
+deity-hextor	Hextor
+deity-incabulos	Incabulos
+deity-ioun	Ioun
+deity-istus	Istus
+deity-iuz	Iuz
+deity-kord	Kord
+deity-melora	Melora
+deity-nerull	Nerull
+deity-obad-hai	Obad-Hai
+deity-olidammara	Olidammara
+deity-pelor	Pelor
+deity-pholtus	Pholtus
+deity-procan	Procan
+deity-ralishaz	Ralishaz
+deity-rao	Rao
+deity-raven-queen	The Raven Queen
+deity-st-cuthbert	St. Cuthbert
+deity-tharizdun	Tharizdun
+deity-torog	Torog
+deity-trithereon	Trithereon
+deity-ulaa	Ulaa
+deity-vecna	Vecna
+deity-wee-jas	Wee Jas
+deity-zehir	Zehir
+lore-gods-forgotten-realms	Gods of the Forgotten Realms
+deity-ao	Ao
+deity-auril	Auril
+deity-azuth	Azuth
+deity-bane	Bane
+deity-beshaba	Beshaba
+deity-bhaal	Bhaal
+deity-chauntea	Chauntea
+deity-cyric	Cyric
+deity-deneir	Deneir
+deity-eldath	Eldath
+deity-gond	Gond
+deity-helm	Helm
+deity-hoar	Hoar
+deity-ilmater	Ilmater
+deity-jergal	Jergal
+deity-kelemvor	Kelemvor
+deity-lathander	Lathander
+deity-leira	Leira
+deity-lliira	Lliira
+deity-loviatar	Loviatar
+deity-malar	Malar
+deity-mask	Mask
+deity-mielikki	Mielikki
+deity-milil	Milil
+deity-myrkul	Myrkul
+deity-mystra	Mystra
+deity-oghma	Oghma
+deity-red-knight	The Red Knight
+deity-savras	Savras
+deity-selune	Selûne
+deity-shar	Shar
+deity-silvanus	Silvanus
+deity-sune	Sune
+deity-talona	Talona
+deity-talos	Talos
+deity-tempus	Tempus
+deity-torm	Torm
+deity-tymora	Tymora
+deity-tyr	Tyr
+deity-umberlee	Umberlee
+deity-valkur	Valkur
+deity-waukeen	Waukeen
+deity-shaundakul	Shaundakul
+deity-lurue	Lurue
+deity-siamorphe	Siamorphe
+deity-ubtao	Ubtao
+deity-uthgar	Uthgar
+deity-velsharoon	Velsharoon
+deity-gargauth	Gargauth
+deity-four-elementals	Akadi, Grumbar, Istishia and Kossuth
+lore-gods-elves	Elf and Drow Gods
+deity-corellon	Corellon Larethian
+deity-sehanine-moonbow	Sehanine Moonbow
+deity-aerdrie-faenya	Aerdrie Faenya
+deity-deep-sashelas	Deep Sashelas
+deity-erevan-ilesere	Erevan Ilesere
+deity-fenmarel-mestarine	Fenmarel Mestarine
+deity-hanali-celanil	Hanali Celanil
+deity-labelas-enoreth	Labelas Enoreth
+deity-rillifane-rallathil	Rillifane Rallathil
+deity-solonor-thelandira	Solonor Thelandira
+deity-lolth	Lolth
+deity-eilistraee	Eilistraee
+deity-vhaeraun	Vhaeraun
+deity-kiaransalee	Kiaransalee
+deity-ghaunadaur	Ghaunadaur
+deity-selvetarm	Selvetarm
+deity-keptolo	Keptolo
+lore-gods-dwarves	Dwarf Gods
+deity-moradin	Moradin
+deity-berronar-truesilver	Berronar Truesilver
+deity-abbathor	Abbathor
+deity-clangeddin-silverbeard	Clangeddin Silverbeard
+deity-dugmaren-brightmantle	Dugmaren Brightmantle
+deity-dumathoin	Dumathoin
+deity-gorm-gulthyn	Gorm Gulthyn
+deity-haela-brightaxe	Haela Brightaxe
+deity-marthammor-duin	Marthammor Duin
+deity-sharindlar	Sharindlar
+deity-thard-harr	Thard Harr
+deity-vergadain	Vergadain
+deity-laduguer	Laduguer
+deity-diirinka	Diirinka and Diinkarazan
+lore-gods-halflings-gnomes	Halfling and Gnome Gods
+deity-yondalla	Yondalla
+deity-arvoreen	Arvoreen
+deity-brandobaris	Brandobaris
+deity-cyrrollalee	Cyrrollalee
+deity-sheela-peryroyl	Sheela Peryroyl
+deity-urogalan	Urogalan
+deity-garl-glittergold	Garl Glittergold
+deity-baervan-wildwanderer	Baervan Wildwanderer
+deity-baravar-cloakshadow	Baravar Cloakshadow
+deity-callarduran-smoothhands	Callarduran Smoothhands
+deity-flandal-steelskin	Flandal Steelskin
+deity-gaerdal-ironhand	Gaerdal Ironhand
+deity-nebelun	Nebelun
+deity-segojan-earthcaller	Segojan Earthcaller
+deity-urdlen	Urdlen
+lore-gods-orcs-goblinoids	Orc and Goblinoid Gods
+deity-gruumsh	Gruumsh
+deity-bahgtru	Bahgtru
+deity-ilneval	Ilneval
+deity-luthic	Luthic
+deity-shargaas	Shargaas
+deity-yurtrus	Yurtrus
+deity-maglubiyet	Maglubiyet
+deity-khurgorbaeyag	Khurgorbaeyag
+deity-nomog-geaya	Nomog-Geaya
+deity-bargrivyek	Bargrivyek
+deity-hruggek	Hruggek
+deity-grankhul	Grankhul
+deity-skiggaret	Skiggaret
+lore-gods-giants	Giant Gods
+deity-annam	Annam the All-Father
+deity-stronmaus	Stronmaus
+deity-hiatea	Hiatea
+deity-iallanis	Iallanis
+deity-skoraeus-stonebones	Skoraeus Stonebones
+deity-surtur	Surtur
+deity-thrym	Thrym
+deity-grolantor	Grolantor
+deity-karontor	Karontor
+deity-memnor	Memnor
+deity-diancastra	Diancastra
+lore-gods-dragons	Dragon Gods
+deity-bahamut	Bahamut
+deity-tiamat	Tiamat
+deity-sardior	Sardior
+deity-io	Io (Asgorath)
+deity-aasterinian	Aasterinian
+deity-chronepsis	Chronepsis
+deity-faluzure	Faluzure
+deity-kurtulmak	Kurtulmak
+lore-gods-other-peoples	Gods of Other Peoples
+deity-great-mother	The Great Mother
+deity-gzemnid	Gzemnid
+deity-ilsensine	Ilsensine
+deity-maanzecorian	Maanzecorian
+deity-blibdoolpoolp	Blibdoolpoolp
+deity-sekolah	Sekolah
+deity-eadro	Eadro
+deity-panzuriel	Panzuriel
+deity-semuanya	Semuanya
+deity-laogzed	Laogzed
+deity-merrshaulk	Merrshaulk
+deity-dendar	Dendar the Night Serpent
+deity-sseth	Sseth
+deity-shekinester	Shekinester
+deity-jazirian	Jazirian
+deity-syranita	Syranita
+deity-skerrit	Skerrit
+deity-the-cat-lord	The Cat Lord
+deity-kanchelsis	Kanchelsis
+deity-mellifleur	Mellifleur
+deity-squerrik	Squerrik
+deity-eshebala	Eshebala
+deity-balador	Balador
+deity-vaprak	Vaprak
+deity-meriadar	Meriadar
+deity-psilofyr	Psilofyr
+deity-raxivort	Raxivort
+deity-zargon	Zargon
+deity-elder-evils	The Elder Evils
+lore-gods-greek	Greek Gods
+deity-zeus	Zeus
+deity-aphrodite	Aphrodite
+deity-apollo	Apollo
+deity-ares	Ares
+deity-artemis	Artemis
+deity-athena	Athena
+deity-demeter	Demeter
+deity-dionysus	Dionysus
+deity-hades	Hades (the god)
+deity-hecate	Hecate
+deity-hephaestus	Hephaestus
+deity-hera	Hera
+deity-hercules	Hercules
+deity-hermes	Hermes
+deity-hestia	Hestia
+deity-nike	Nike
+deity-pan	Pan
+deity-poseidon	Poseidon
+deity-tyche	Tyche
+lore-gods-norse	Norse Gods
+deity-odin	Odin
+deity-aegir	Aegir
+deity-balder	Balder
+deity-forseti	Forseti
+deity-frey	Frey
+deity-freya	Freya
+deity-frigga	Frigga
+deity-heimdall	Heimdall
+deity-hel	Hel
+deity-hermod	Hermod
+deity-loki	Loki
+deity-njord	Njord
+deity-odur	Odur
+deity-sif	Sif
+deity-skadi	Skadi
+deity-thor	Thor
+deity-uller	Uller
+lore-gods-egyptian	Egyptian Gods
+deity-re-horakhty	Re-Horakhty
+deity-anubis	Anubis
+deity-apep	Apep
+deity-bast	Bast
+deity-bes	Bes
+deity-hathor	Hathor
+deity-imhotep	Imhotep
+deity-isis	Isis
+deity-nephthys	Nephthys
+deity-osiris	Osiris
+deity-ptah	Ptah
+deity-set	Set
+deity-sobek	Sobek
+deity-thoth	Thoth
+lore-gods-celtic	Celtic Gods
+deity-the-daghdha	The Daghdha
+deity-arawn	Arawn
+deity-belenus	Belenus
+deity-brigantia	Brigantia
+deity-diancecht	Diancecht
+deity-dunatis	Dunatis
+deity-goibhniu	Goibhniu
+deity-lugh	Lugh
+deity-manannan-mac-lir	Manannan mac Lir
+deity-math-mathonwy	Math Mathonwy
+deity-morrigan	The Morrigan
+deity-nuada	Nuada
+lore-powers	Powers That Are Not Gods
+lore-archdevils	Archdevils
+power-asmodeus	Asmodeus
+power-zariel	Zariel
+power-bel	Bel
+power-dispater	Dispater
+power-mammon	Mammon
+power-belial	Belial
+power-fierna	Fierna
+power-levistus	Levistus
+power-geryon	Geryon
+power-glasya	Glasya
+power-baalzebul	Baalzebul
+power-mephistopheles	Mephistopheles
+power-moloch	Moloch
+power-titivilus	Titivilus
+power-hutijin	Hutijin
+power-bael	Bael
+power-hag-countess	The Hag Countess (Malagard)
+lore-demon-lords	Demon Lords
+power-demogorgon	Demogorgon
+power-orcus	Orcus
+power-grazzt	Graz'zt
+power-baphomet	Baphomet
+power-yeenoghu	Yeenoghu
+power-juiblex	Juiblex
+power-zuggtmoy	Zuggtmoy
+power-fraz-urbluu	Fraz-Urb'luu
+power-pazuzu	Pazuzu
+power-dagon	Dagon
+power-kostchtchie	Kostchtchie
+power-malcanthet	Malcanthet
+power-obox-ob	Obox-ob
+power-pale-night	Pale Night
+power-queen-of-chaos	The Queen of Chaos
+power-doresain	Doresain, King of Ghouls
+lore-archfey	Archfey
+power-titania	Titania, the Summer Queen
+power-oberon	Oberon, the Green Lord
+power-queen-of-air-and-darkness	The Queen of Air and Darkness
+power-prince-of-frost	The Prince of Frost
+power-hyrsam	Hyrsam, the Prince of Fools
+power-verenestra	Verenestra, the Oak Princess
+power-nathair-sgiathach	Nathair Sgiathach
+power-baba-yaga	Baba Yaga
+power-zybilna	Zybilna (Iggwilv, Tasha)
+lore-elemental-princes	Princes of Elemental Evil and Good
+power-imix	Imix
+power-ogremoch	Ogrémoch
+power-olhydra	Olhydra
+power-yan-c-bin	Yan-C-Bin
+power-cryonax	Cryonax
+power-elemental-good	Princes of Elemental Good
+lore-celestial-powers	Celestial Rulers
+power-hebdomad	The Celestial Hebdomad
+power-talisid	Talisid and the Five Companions
+power-court-of-stars	The Court of Stars
+lore-other-powers	Other Planar Powers
+power-lady-of-pain	The Lady of Pain
+power-primus	Primus
+power-slaad-lords	The Slaad Lords
+power-vlaakith	Vlaakith CLVII
+power-genie-lords	The Rulers of the Genies
+power-yugoloth-lords	The Yugoloth Lords
+power-miska	Miska the Wolf-Spider
+lore-peoples	Planar Peoples
+people-devils	Devils (Baatezu)
+people-demons	Demons (Tanar'ri)
+people-yugoloths	Yugoloths (Daemons)
+people-modrons	Modrons
+people-slaadi	Slaadi
+people-githyanki	Githyanki
+people-githzerai	Githzerai
+people-mind-flayers	Illithids and Their Lost Empire
+people-genies	Genies
+people-angels	Angels
+people-archons	Archons
+people-guardinals	Guardinals
+people-eladrin	Eladrin
+people-shadar-kai	Shadar-kai
+people-demodands	Demodands (Gehreleths)
+people-night-hags	Night Hags
+people-hags	Hags and Covens
+people-primordials	Primordials and Titans
+people-inevitables	Inevitables
+people-rilmani	Rilmani
+people-bariaurs	Bariaurs
+people-formians	Formians
+people-bladelings	Bladelings
+people-planetouched	Aasimar and Tieflings
+lore-history	Cosmic History and Forces
+history-first-world	The First World
+history-dawn-war	The Dawn War
+history-blood-war	The Blood War
+history-fall-of-asmodeus	The Fall of Asmodeus
+history-abyss-origin	The Origin of the Abyss
+history-elves-orcs	Corellon, Gruumsh and the Betrayal of Lolth
+history-gith-rebellion	The Fall of the Illithid Empire
+history-time-of-troubles	The Time of Troubles
+history-spellplague	The Spellplague and the Sundering
+history-ostoria	The War of Giants and Dragons
+history-souls	Souls and the Afterlife
+history-gods-and-worship	How Gods Live and Die
+history-weave	The Weave
+lore-landmarks	Planar Paths and Landmarks
+landmark-river-styx	The River Styx
+landmark-river-oceanus	The River Oceanus
+landmark-yggdrasil	Yggdrasil, the World Ash
+landmark-mount-olympus	Mount Olympus
+landmark-infinite-staircase	The Infinite Staircase
+landmark-great-modron-march	The Great Modron March
+landmark-astral-conduits	Portals, Conduits and Color Pools
+landmark-fugue-plane	The Fugue Plane
+landmark-wildspace	Wildspace and the Astral Sea
 lore-creature-types	Creature Types
 creature-type-aberration	Aberration
 creature-type-beast	Beast
