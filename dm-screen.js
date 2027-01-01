@@ -5867,8 +5867,8 @@ function buildCheckBreakdownHtml(results, perCheckDC) {
 // Three checks (Stealth, Thieves' Tools, and a third skill of the
 // player's choice) all against the same DC, set by the chosen target.
 // 3 successes = full loot, 2 = half loot, 1 = escape with nothing,
-// 0 = caught (fine equal to the full loot value, or a workweek in
-// jail per 25 gp owed).
+// 0 = caught (fine equal to the full loot value, and one week in
+// jail per 25 gp of the fine).
 
 function rollCrime() {
   const [dcStr, lootStr] = document.getElementById('crimeTarget').value.split('|');
@@ -5898,7 +5898,7 @@ function rollCrime() {
     outcome = 'The heist fails, but the character escapes unnoticed.';
   } else {
     const jailWeeks = Math.ceil(loot / 25);
-    outcome = `Caught! Pay a <strong>${loot} gp</strong> fine, or spend <strong>${jailWeeks}</strong> workweek${jailWeeks === 1 ? '' : 's'} in jail.`;
+    outcome = `Caught! Pay a <strong>${loot} gp</strong> fine and spend <strong>${jailWeeks}</strong> week${jailWeeks === 1 ? '' : 's'} in jail.`;
   }
 
   const breakdown = buildCheckBreakdownHtml(results, false);

@@ -474,6 +474,29 @@ LINKS INSIDE THE LORE SECTION
 - Not linked: a god's name used as an ordinary word, "nightmares" meaning
   bad dreams, "a centaur-like demon", Balor the king in the Lugh myth.
 
+FULL TEXT RULE AND DECISIONS FROM THE THIRD LINKING PASS (all data files)
+- Every rule and text is written out in full in BOTH editions. Never "same as
+  2024, except", "as above", a pointer to another entry or a list of differences.
+  The 2014 half gets the same link density as the 2024 half.
+- Demons, devils and slaadi as groups go to people-demons, people-devils and
+  people-slaadi; "Fiend" as the type goes to creature-type-fiend.
+- A creature that a spell or item creates or names goes to the monster-* entry of
+  the same edition (2024 "goblin" = monster-goblin-warrior; 2014 = the entry
+  titled "... (2014)"). Never use the "(2014, SRD copy)" entries as targets.
+- Lore pages do not link to spells or rules words, except on the spell school pages.
+- Gods: deity-*; "Ioun" (the god) = deity-ioun; Iggwilv = power-zybilna; River
+  Styx = landmark-river-styx; pantheon names = lore-gods-*.
+- "Demiplane" = plane-demiplanes; "school of magic" = lore-spell-schools;
+  "contested check" = glossary-contest; "Use an Object" = glossary-utilize;
+  "druidic focus" = equipment-druidic-foci; "Scholar's Pack" =
+  equipment-scholar-s-pack; "shapechanger" (2014) = glossary-shape-shifting.
+- Casting Time: "Reaction" and "Bonus Action" link only when a trigger follows.
+- Not linked: weather or terrain "conditions", "magical force", card names of the
+  Deck of Many Things, a "slow" travel pace (not the Slow mastery), "cursed",
+  "shadow" and "weave" as ordinary words.
+- No entry exists for: Underdark, Eberron, the Dragonlance gods, Rod of
+  Cancellation.
+
 WHICH ID FAMILY TO USE
 - Mundane gear, weapons, armor, tools, mounts, vehicles, packs, foci, weapon
   properties and weapon masteries  ->  equipment-*   (items-data.js)
