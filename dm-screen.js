@@ -2129,7 +2129,8 @@ function openReference(targetId, sourceId) {
   // pane's stat block) has no source dropdown to return to, so remember
   // which part of the Reference pane was on screen instead.
   const anchor = sourceId ? null : captureReferenceLocation();
-  referenceBackStack.push({ scrollY: getReferenceScrollTop(), targetId: sourceId || null, anchor: anchor });
+  referenceBackStack.push({ scrollY: getReferenceScrollTop(), targetId: sourceId || null, anchor: anchor, destinationId: targetId });
+  referenceForwardStack = []; // a new link starts a new chain, so there is nothing to go forward to any more
   updateBackButtonVisibility();
 
   openAndFlashTarget(target);
@@ -2155,15 +2156,23 @@ function openReference(targetId, sourceId) {
 
 let referenceBackStack = [];
 
+// ---- REFERENCE "FORWARD" BUTTON ----
+// Every step taken back is kept here, so the Forward button can follow the same links again, one at a time.
+// The button is only shown while there is something to go forward to: after pressing Back, until the end of
+// the chain is reached again, a new link is followed or the Reference pane is reset.
+let referenceForwardStack = [];
+
 function updateBackButtonVisibility() {
-  const btn = document.getElementById('referenceBackBtn');
-  if (!btn) return;
-  btn.classList.toggle('hidden', referenceBackStack.length === 0);
+  const backBtn = document.getElementById('referenceBackBtn');
+  const forwardBtn = document.getElementById('referenceForwardBtn');
+  if (backBtn) backBtn.classList.toggle('hidden', referenceBackStack.length === 0);
+  if (forwardBtn) forwardBtn.classList.toggle('hidden', referenceForwardStack.length === 0);
 }
 
 function goBackReference() {
   if (referenceBackStack.length === 0) return;
   const entry = referenceBackStack.pop();
+  referenceForwardStack.push(entry);
   updateBackButtonVisibility();
 
   const target = entry.targetId ? document.getElementById(entry.targetId) : null;
@@ -2174,8 +2183,18 @@ function goBackReference() {
   }
 }
 
+function goForwardReference() {
+  if (referenceForwardStack.length === 0) return;
+  const entry = referenceForwardStack.pop();
+  referenceBackStack.push(entry);
+  updateBackButtonVisibility();
+  const target = document.getElementById(entry.destinationId);
+  if (target) openAndFlashTarget(target);
+}
+
 function clearBackChain() {
   referenceBackStack = [];
+  referenceForwardStack = [];
   updateBackButtonVisibility();
 }
 
@@ -3070,12 +3089,14 @@ function buildCounterPanelHtml(c) {
 }
 
 // The spell names in the labels of the spell rows of the ability-use checkboxes ("Dimension Door" of
-// "Dimension Door 1/Day") lead to the spell, like the spell names in the stat block itself.
+// "Dimension Door 1/Day") lead to the spell, like the spell names in the stat block itself. "Recharge 5-6" in
+// any other label rolls the d6, like it does in the stat block.
 function enrichCounterLabels(root) {
   const index = getStatRefIndex();
-  if (!index.spellRegex) return;
   const spellIndex = { targets: index.targets, regex: index.spellRegex };
-  root.querySelectorAll('.counter-row[data-kind="spell"] .counter-label').forEach((labelEl) => {
+  const rechargeOnly = { targets: index.targets, regex: null };
+  root.querySelectorAll('.counter-row .counter-label').forEach((labelEl) => {
+    const rowIndex = labelEl.parentElement.dataset.kind === 'spell' ? spellIndex : rechargeOnly;
     const walker = document.createTreeWalker(labelEl, NodeFilter.SHOW_TEXT);
     const nodes = [];
     let node;
@@ -3083,7 +3104,7 @@ function enrichCounterLabels(root) {
     nodes.forEach((n) => {
       if (!n.nodeValue || !n.nodeValue.trim()) return;
       if (n.parentElement && n.parentElement.closest('.counter-tag, .stat-click')) return;
-      enrichTextNode(n, spellIndex, false, true);
+      enrichTextNode(n, rowIndex, false, true);
     });
   });
 }
@@ -4388,7 +4409,7 @@ function enrichTextNode(node, refIndex, diceOnly, refsOnly) {
     found.push({ start: m.index, end: m.index + m[0].length, kind: 'roll', value: m[0] });
   }
 
-  if (!diceOnly && !refsOnly) {
+  if (!diceOnly) {
     // "Recharge 6" and "Recharge 4-6" (any kind of dash) are NOT dice modifiers: they roll a d6.
     const rechargeRe = /\bRecharge\s+([1-6])(?:\s*[-\u2013\u2014\u2212]\s*([1-6]))?(?![0-9])/gi;
     while ((m = rechargeRe.exec(norm)) !== null) {
@@ -4543,9 +4564,15 @@ function updateRollCard(card, parsed, result) {
 // How many roll pop-ups fit side by side across the screen (always at least 4). When the window gets
 // narrower, the oldest pop-ups are closed to make room (see trimRollCards).
 const ROLL_CARD_WIDTH = 150; // keep in step with .roll-card in styles.css
+const ROLL_CLEAR_ALL_WIDTH = 90; // room kept free for the "Close all" button in the title row
 const ROLL_CARD_GAP = 8;     // keep in step with .roll-cards in styles.css
 
 function getMaxRollCards() {
+  if (combatSplit) {
+    // In the title row of the maximized Combat pane: as many as fit on one line next to the buttons.
+    const room = document.getElementById('rollDock').clientWidth - ROLL_CLEAR_ALL_WIDTH;
+    return Math.max(1, Math.floor((room + ROLL_CARD_GAP) / (ROLL_CARD_WIDTH + ROLL_CARD_GAP)));
+  }
   const available = window.innerWidth - 16;
   return Math.max(4, Math.floor((available + ROLL_CARD_GAP) / (ROLL_CARD_WIDTH + ROLL_CARD_GAP)));
 }
@@ -4628,6 +4655,11 @@ function getRollOwnerName(el) {
   if (spell) return getMonsterTitle(spell.id);
   const monster = el.closest('details[id^="monster-"]');
   if (monster) return getMonsterTitle(monster.id);
+  const counterPanel = el.closest('.counter-panel');
+  if (counterPanel) {
+    const combatant = combatants.find((c) => c.id === counterPanel.dataset.combatantId);
+    return combatant ? combatant.name : '';
+  }
   const block = el.closest('.stat-block');
   const head = block ? block.previousElementSibling : null;
   if (head && head.tagName === 'H4') {
@@ -4830,11 +4862,12 @@ function setLayoutHeight(name, pixels, selector) {
 
 // The top bar grows to the height of the tallest open roll pop-up (so the pop-ups sit entirely inside it) and
 // goes back to its normal height when they are all closed. --roll-strip is that height. While a pane is
-// maximized the top bar is hidden, so the page content is moved down by the same amount instead.
+// maximized the top bar is hidden, so the page content is moved down by the same amount instead. When the
+// pop-ups are in the title row of the maximized Combat pane, that row grows by itself.
 function updateRollStrip() {
   const cardsEl = document.getElementById('rollCards');
   let strip = 0;
-  if (cardsEl && cardsEl.children.length > 0) strip = Math.ceil(cardsEl.getBoundingClientRect().height) + 16;
+  if (!combatSplit && cardsEl && cardsEl.children.length > 0) strip = Math.ceil(cardsEl.getBoundingClientRect().height) + 16;
   setLayoutHeight('--roll-strip', strip, '.app-header, .app, .columns-wrap');
 }
 
@@ -4896,6 +4929,8 @@ function rollFromStatBlock(expression, sourceEl) {
 
 // The bold name that sits in front of a clickable value ("Fire Breath (Recharge 5-6)"), without the final dot.
 function getAbilityLabelFor(el) {
+  const counterLabel = el.closest ? el.closest('.counter-label') : null;
+  if (counterLabel) return counterLabel.textContent.trim();
   const block = el.closest ? el.closest('p, li') : null;
   if (!block) return '';
   let strong = null;
@@ -4916,6 +4951,13 @@ function findRechargeTargetFor(el) {
   if (!entry) return null;
   const combatant = combatants.find((c) => c.id === entry.dataset.combatantId);
   if (!combatant || !combatant.statBlockId) return null;
+  // Clicked in the label of a checkbox row: that row is the one.
+  const row = el.closest('.counter-row');
+  if (row) {
+    const box = row.querySelector('.counter-box');
+    const rowGroup = getCounterGroups(combatant.statBlockId).find((g) => box && g.key === box.dataset.key && g.kind === 'recharge');
+    return rowGroup ? { combatant: combatant, group: rowGroup, entry: entry } : null;
+  }
   const label = getAbilityLabelFor(el);
   if (!label) return null;
   const wanted = counterBaseName(label);
@@ -6057,7 +6099,7 @@ function isPaneScrollLayout() {
 // pane that is hidden because the other one is maximized doesn't count).
 function getPaneScrollers() {
   if (!isPaneScrollLayout()) return [];
-  return ['paneGroup', 'paneLookup']
+  return (combatSplit ? ['paneInitiative', 'paneDice'] : ['paneGroup', 'paneLookup'])
     .map((id) => document.getElementById(id))
     .filter((el) => el && !el.classList.contains('column-collapsed'));
 }
@@ -6139,6 +6181,46 @@ function scrollTargetToCenter(target) {
 // the way too; pressing it again (now showing as a minimize icon)
 // brings everything back. Only one pane can be maximized at a time.
 
+// ---- THE MAXIMIZED COMBAT PANE: TWO PANES ----
+// On a wide screen, the maximized Combat pane is split in two panes that scroll on their own: the turn order
+// with the stat block on the left, and the Dice Roller, the Mob Attack Calculator and the reference pop-ups on
+// the right. The dice roll pop-ups sit in the title row, next to the "Next monster" button. This moves those
+// parts to their places, and back again when the pane is minimized or the window becomes narrow.
+let combatSplit = false;
+let setWheelScrollsBothPanes = null; // filled in when the page has loaded (see the scroll wheel part at the bottom)
+
+function syncCombatSplit() {
+  const group = document.getElementById('paneGroup');
+  const left = document.getElementById('paneInitiative');
+  const right = document.getElementById('paneDice');
+  const statBlockPanel = document.getElementById('combatStatBlockPanel');
+  const popups = document.getElementById('combatReferencePopups');
+  const dock = document.getElementById('rollDock');
+  const nextMonsterBtn = document.getElementById('nextMonsterBtn');
+  if (!group || !left || !right || !statBlockPanel || !popups || !dock || !nextMonsterBtn) return;
+
+  const wanted = isPaneScrollLayout() && group.classList.contains('column-maximized');
+  if (wanted === combatSplit) return;
+  const scrolled = wanted ? group.scrollTop : left.scrollTop;
+  combatSplit = wanted;
+  group.classList.toggle('combat-split', wanted);
+  if (wanted) {
+    left.appendChild(statBlockPanel);
+    right.appendChild(popups);
+    nextMonsterBtn.after(dock);
+    left.scrollTop = scrolled;
+  } else {
+    group.appendChild(statBlockPanel);
+    statBlockPanel.appendChild(popups);
+    document.getElementById('toast').before(dock);
+    group.scrollTop = scrolled;
+  }
+  if (setWheelScrollsBothPanes) setWheelScrollsBothPanes(wanted);
+  trimRollCards();
+  syncDiceColumn();
+  updateScrollNav();
+}
+
 const PANE_MAXIMIZE_ANIM_MS = 340; // must stay >= the CSS transition duration used on .column-maximized
 
 let paneMaximizeAnimTimeout = null;
@@ -6169,6 +6251,7 @@ function togglePaneMaximize(columnId) {
       otherPanes.forEach((el) => el.classList.remove('column-collapsed'));
       column.classList.remove('column-maximized');
       document.body.classList.remove('pane-maximized');
+      syncCombatSplit();
       updatePaneMaximizeButtons();
       updateScrollNav();
       syncLookupHeaderMask();
@@ -6181,6 +6264,7 @@ function togglePaneMaximize(columnId) {
     window.scrollTo({ top: 0, behavior: 'auto' });
     otherPanes.forEach((el) => el.classList.add('column-collapsed'));
     column.classList.add('column-maximized');
+    syncCombatSplit();
     // Force layout to flush the instant collapse above before adding
     // has-maximized, so the browser has something concrete (0 width)
     // to grow away from rather than possibly batching both changes
@@ -6238,6 +6322,11 @@ function syncDiceColumn() {
   const titleRow = document.querySelector('#paneGroup > .group-header-row');
   const appHeader = document.querySelector('.app-header');
   if (!dice || !pane || !titleRow) return;
+  if (combatSplit) { // the Dice Roller has its own scrolling pane, so it doesn't have to follow anything
+    diceColumnTop = null;
+    dice.style.top = '';
+    return;
+  }
   const gap = 8;
   const inPane = isPaneScrollLayout();
   const highest = inPane ? titleRow.offsetHeight : (appHeader ? appHeader.offsetHeight : 0) + gap;
@@ -8633,6 +8722,10 @@ document.addEventListener('DOMContentLoaded', () => {
   if (referenceBackBtn) {
     referenceBackBtn.addEventListener('click', goBackReference);
   }
+  const referenceForwardBtn = document.getElementById('referenceForwardBtn');
+  if (referenceForwardBtn) {
+    referenceForwardBtn.addEventListener('click', goForwardReference);
+  }
 
   // Reference pane: pane maximize/minimize buttons (Initiative, Dice,
   // and Reference Information all have one).
@@ -8919,6 +9012,7 @@ document.addEventListener('DOMContentLoaded', () => {
     handleStatClick(el);
   });
   window.addEventListener('resize', () => {
+    syncCombatSplit();
     syncRollDock();
     trimRollCards();
   });
@@ -9031,7 +9125,7 @@ document.addEventListener('DOMContentLoaded', () => {
     updateScrollNav();
     window.addEventListener('scroll', updateScrollNav, { passive: true });
     window.addEventListener('resize', updateScrollNav);
-    ['paneGroup', 'paneLookup'].forEach((id) => {
+    ['paneGroup', 'paneInitiative', 'paneDice', 'paneLookup'].forEach((id) => {
       const pane = document.getElementById(id);
       if (pane) pane.addEventListener('scroll', updateScrollNav, { passive: true });
     });
@@ -9051,7 +9145,7 @@ document.addEventListener('DOMContentLoaded', () => {
         updateScrollNav();
       });
       document.querySelectorAll(
-        '.app-header, #paneGroup, #paneGroup > *, #paneDice, #paneLookup, .lookup-panel'
+        '.app-header, #paneGroup, #paneGroup > *, #paneInitiative > *, #paneDice, #paneDice > *, #combatReferencePopups, #paneLookup, .lookup-panel'
       ).forEach((el) => sizeWatcher.observe(el));
     }
 
@@ -9072,7 +9166,7 @@ document.addEventListener('DOMContentLoaded', () => {
       if (delta === 0) return;
 
       // The dice roll cards float over the Combat pane, so they count as it.
-      if (target.closest('#rollDock')) {
+      if (!combatSplit && target.closest('#rollDock')) {
         const combat = document.getElementById('paneGroup');
         if (combat) {
           e.preventDefault();
@@ -9080,7 +9174,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         return;
       }
-      if (target.closest('#paneGroup, #paneLookup')) return;
+      if (getPaneScrollers().some((pane) => pane.contains(target))) return;
 
       e.preventDefault();
       getPaneScrollers().forEach((pane) => {
@@ -9088,12 +9182,20 @@ document.addEventListener('DOMContentLoaded', () => {
       });
     };
     const listenForWheel = () => document.addEventListener('wheel', scrollBothPanes, { passive: false });
+    const stopListeningForWheel = () => document.removeEventListener('wheel', scrollBothPanes);
+    setWheelScrollsBothPanes = (on) => (on ? listenForWheel() : stopListeningForWheel());
     listenForWheel();
-    ['paneGroup', 'paneLookup'].forEach((id) => {
+    ['paneGroup', 'paneInitiative', 'paneDice', 'paneLookup'].forEach((id) => {
       const pane = document.getElementById(id);
       if (!pane) return;
-      pane.addEventListener('pointerenter', () => document.removeEventListener('wheel', scrollBothPanes));
-      pane.addEventListener('pointerleave', listenForWheel);
+      // The two halves of the Combat pane only count while it is maximized, and the whole pane only while it isn't.
+      const isScroller = () => (id === 'paneInitiative' || id === 'paneDice' ? combatSplit : !combatSplit || id === 'paneLookup');
+      pane.addEventListener('pointerenter', () => {
+        if (isScroller()) stopListeningForWheel();
+      });
+      pane.addEventListener('pointerleave', () => {
+        if (isScroller()) listenForWheel();
+      });
     });
   }
 

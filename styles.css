@@ -604,6 +604,90 @@ body.pane-maximized .app {
     padding-top: var(--roll-strip, 0px);
 }
 
+/* ===== MAXIMIZED COMBAT PANE: TWO PANES =====
+   Turn order + stat block on the left, Dice Roller + Mob Attack Calculator +
+   reference pop-ups on the right, each scrolling on its own under the shared
+   title row. The class is set by syncCombatSplit in dm-screen.js, only on a
+   wide screen. */
+.column-group.combat-split {
+    display: flex;
+    flex-direction: column;
+    height: 100%;
+    overflow: hidden;
+}
+
+/* Everything keeps its place, in line with the round counter (64px high), when
+   the roll pop-ups make the row taller. */
+.combat-split > .group-header-row {
+    flex: 0 0 auto;
+    flex-wrap: nowrap;
+    align-items: flex-start;
+}
+
+.combat-split > .group-header-row > :not(.roll-dock) {
+    flex-shrink: 0;
+}
+
+.combat-split > .group-header-row > h2 {
+    line-height: 64px;
+}
+
+.combat-split > .group-header-row > .next-combatant-btn {
+    margin-top: 16px;
+}
+
+.combat-split > .group-header-row > .pane-maximize-btn {
+    margin-top: 19px;
+}
+
+.combat-split > .column-group-body {
+    flex: 1 1 auto;
+    min-height: 0;
+    align-items: stretch;
+}
+
+.combat-split .column-initiative,
+.combat-split .column-dice {
+    position: static;
+    min-height: 0;
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+}
+
+.combat-split .column > * {
+    flex-shrink: 0;
+}
+
+.combat-split .combat-ref-popups {
+    margin: 0 0 var(--gap);
+}
+
+/* The dice roll pop-ups, to the right of the "Next monster" button. */
+.combat-split .roll-dock {
+    position: static;
+    flex: 1 1 0;
+    min-width: 0;
+    max-width: none;
+    flex-direction: row-reverse;
+    justify-content: flex-end;
+}
+
+.combat-split .roll-cards {
+    flex-wrap: nowrap;
+}
+
+.combat-split .roll-card {
+    box-shadow: none;
+}
+
+.combat-split .roll-dock-clear {
+    flex-shrink: 0;
+    white-space: nowrap;
+    box-shadow: none;
+}
+
 section {
     background: var(--surface);
     border: 1px solid var(--border);
@@ -1376,7 +1460,8 @@ input.row-ini {
 
 /* ===== REFERENCE "BACK" BUTTON ===== */
 /* Appears only once at least one gloss-ref link has been followed;
-   each press steps back through the chain of jumps one at a time. */
+   each press steps back through the chain of jumps one at a time. The
+   Forward button looks the same and appears once Back has been pressed. */
 
 .reference-back-btn {
     display: flex;
