@@ -433,8 +433,13 @@ body {
     flex: 1 1 var(--initiative-col-min);
 }
 
+/* The Dice Roller and Mob Attack Calculator follow along while a long turn
+   order is scrolled, and stop at the end of the turn order, just above the
+   stat block. "top" is set by syncDiceColumn in dm-screen.js. */
 .column-dice {
     flex: 1 1 var(--dice-col-min);
+    position: sticky;
+    top: 0;
 }
 
 .column-lookup {
@@ -2353,28 +2358,24 @@ details.condition-dropdown[open] > summary::before {
     color: var(--text-muted);
 }
 
-/* ===== SCROLL NAV (up / down) BUTTON =====
-   A single fixed, circular control bottom-center. It can show as:
-     - nothing at all (the whole page already fits on screen)
-     - one full circle (only one direction is possible: an up arrow
-       near the bottom of the page, or a down arrow near the top)
-     - two joined semicircles, an up arrow on top and a down arrow
-       below, when scrolling further is possible in both directions
-   The two halves are plain buttons inside a circular, overflow-hidden
-   wrapper — the wrapper's own rounded corners are what clip each
-   half into a semicircle; nothing about the buttons themselves needs
-   to know which shape it's currently forming. */
+/* ===== SCROLL NAV (up / down) BUTTONS =====
+   One small, see-through round button per pane, centered at the bottom of
+   that pane (measureScrollNav in dm-screen.js sets "left"). Each can show as:
+     - nothing at all (the whole pane already fits on screen)
+     - one full circle (only one direction is possible)
+     - two joined semicircles, an up arrow on top and a down arrow below,
+       when scrolling further is possible in both directions
+   On a narrow screen the whole page scrolls, and only one button is used. */
 
 .scroll-nav {
     position: fixed;
-    bottom: 22px;
+    bottom: 2px;
     left: 50%;
-    width: 48px;
-    height: 48px;
+    width: 30px;
+    height: 30px;
     border-radius: 50%;
     background: var(--surface);
-    border: 2px solid var(--gold);
-    box-shadow: 0 4px 16px rgba(0, 0, 0, 0.55);
+    border: 1px solid var(--gold);
     z-index: 45;
     overflow: hidden;
     display: flex;
@@ -2382,13 +2383,17 @@ details.condition-dropdown[open] > summary::before {
     opacity: 0;
     visibility: hidden;
     transform: translateX(-50%) translateY(8px);
-    transition: opacity 0.25s ease, transform 0.25s ease, border-color 0.2s ease;
+    transition: opacity 0.25s ease, transform 0.25s ease;
 }
 
 .scroll-nav.visible {
-    opacity: 1;
+    opacity: 0.6;
     visibility: visible;
     transform: translateX(-50%) translateY(0);
+}
+
+.scroll-nav.visible:hover {
+    opacity: 1;
 }
 
 .scroll-nav-btn {
@@ -2409,8 +2414,7 @@ details.condition-dropdown[open] > summary::before {
 }
 
 /* When only one half is shown it fills the whole circle. When both
-   are shown, each takes exactly half, with a thin divider between
-   them so the "two joined semicircles" look is obvious. */
+   are shown, each takes exactly half, with a thin divider between. */
 .scroll-nav.both-visible .scroll-nav-up.shown {
     border-bottom: 1px solid var(--border);
 }
@@ -2421,14 +2425,14 @@ details.condition-dropdown[open] > summary::before {
 }
 
 .scroll-nav-btn svg {
-    width: 16px;
-    height: 16px;
+    width: 14px;
+    height: 14px;
     display: block;
 }
 
 .scroll-nav.both-visible .scroll-nav-btn svg {
-    width: 14px;
-    height: 14px;
+    width: 11px;
+    height: 11px;
 }
 
 @media (max-width: 480px) {
@@ -2461,12 +2465,6 @@ details.condition-dropdown[open] > summary::before {
 
     .time-text-input {
         width: 80px;
-    }
-
-    .scroll-nav {
-        bottom: 16px;
-        width: 42px;
-        height: 42px;
     }
 }
 

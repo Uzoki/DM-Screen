@@ -3162,7 +3162,10 @@ function renderSavedEncounters() {
     return;
   }
   const sorted = [...savedEncounters].sort((a, b) => a.name.toLowerCase().localeCompare(b.name.toLowerCase()));
-  list.innerHTML = sorted
+  const removeButton = savedEncounters.some(isImportedEncounter)
+    ? '<div class="imported-actions"><button type="button" class="btn-danger" data-enc-action="remove-imported">Remove all imported encounters</button></div>'
+    : '';
+  list.innerHTML = removeButton + sorted
     .map((enc) => {
       const members = [...enc.combatants]
         .sort((a, b) => b.initiative - a.initiative)
@@ -3189,6 +3192,32 @@ function renderSavedEncounters() {
       );
     })
     .join('');
+}
+
+// Did this encounter come from an import? Imports mark their encounters. Older ones have no mark, but an import makes
+// the encounter and all its combatants within the same moment; by hand, naming and saving always takes longer.
+function isImportedEncounter(enc) {
+  if (enc.imported !== undefined) return enc.imported === true;
+  const madeAt = (id) => {
+    const match = /^(?:enc|c)-(\d+)-\d+$/.exec(String(id));
+    return match ? Number(match[1]) : NaN;
+  };
+  const together = (time) => Math.abs(enc.savedAt - time) < 500;
+  return together(madeAt(enc.id)) && enc.combatants.length > 0 && enc.combatants.every((c) => together(madeAt(c.id)));
+}
+
+async function removeImportedEncounters() {
+  const count = savedEncounters.filter(isImportedEncounter).length;
+  if (count === 0) return;
+  const own = savedEncounters.length - count;
+  let question = count === 1 ? 'Remove the imported encounter?' : 'Remove all ' + count + ' imported encounters?';
+  if (own > 0) question += ' The ' + (own === 1 ? 'one' : own) + ' you saved yourself ' + (own === 1 ? 'is' : 'are') + ' kept.';
+  const confirmed = await confirmAction(question, 'Remove');
+  if (!confirmed) return;
+  savedEncounters = savedEncounters.filter((e) => !isImportedEncounter(e));
+  persistSavedEncounters();
+  renderSavedEncounters();
+  showToast(count === 1 ? 'Removed 1 imported encounter' : 'Removed ' + count + ' imported encounters');
 }
 
 // A small pop-up with a text box. Resolves with the text, or null if cancelled.
@@ -3269,9 +3298,10 @@ async function saveCurrentEncounter() {
     existing.name = name;
     existing.savedAt = Date.now();
     existing.combatants = snapshot;
+    existing.imported = false; // now it is the user's own version
   } else {
     encounterIdCounter += 1;
-    savedEncounters.push({ id: 'enc-' + Date.now() + '-' + encounterIdCounter, name: name, savedAt: Date.now(), combatants: snapshot });
+    savedEncounters.push({ id: 'enc-' + Date.now() + '-' + encounterIdCounter, name: name, savedAt: Date.now(), imported: false, combatants: snapshot });
   }
   lastEncounterName = name;
   persistSavedEncounters();
@@ -3373,6 +3403,7 @@ function setupCounterAndEncounterEvents() {
       if (btn.dataset.encAction === 'load') loadSavedEncounter(id);
       else if (btn.dataset.encAction === 'rename') renameSavedEncounter(id);
       else if (btn.dataset.encAction === 'delete') deleteSavedEncounter(id);
+      else if (btn.dataset.encAction === 'remove-imported') removeImportedEncounters();
     });
   }
 }
@@ -6177,13 +6208,6 @@ function updatePaneMaximizeButtons() {
   syncRollDock(); // hide the dice roll cards while the Combat pane is hidden
 }
 
-// ---- SCROLL NAV (combined up / down button) ----
-// A single circular control, bottom-center, that can show:
-//   - nothing, if the whole page already fits on screen
-//   - a full circle with just an up arrow, if you're at the bottom
-//   - a full circle with just a down arrow, if you're at the top
-//   - two joined semicircles (up on top, down below), if scrolling
-//     further is currently possible in both directions
 // ---- REFERENCE PANE HEADER MASK ----
 // Keeps the fixed-position mask (see .lookup-header-mask in styles.css)
 // aligned with the Reference column's current left edge and width.
@@ -6199,6 +6223,36 @@ function syncLookupHeaderMask() {
   mask.style.width = rect.width + 'px';
 }
 
+// ---- DICE ROLLER FOLLOWS THE TURN ORDER ----
+// The Dice Roller and Mob Attack Calculator stay on screen while the turn order scrolls (position: sticky in
+// styles.css), just below the title row of the Combat pane, or below the top bar on a narrow screen. When the
+// two together are taller than the space there is (after a big roll, for example), they first move along with
+// the scrolling: down until their bottom edge is visible, and up until their top edge is visible. So every part
+// of them can be reached from anywhere in the turn order.
+let diceColumnTop = null;
+let diceColumnScroll = 0;
+
+function syncDiceColumn() {
+  const dice = document.getElementById('paneDice');
+  const pane = document.getElementById('paneGroup');
+  const titleRow = document.querySelector('#paneGroup > .group-header-row');
+  const appHeader = document.querySelector('.app-header');
+  if (!dice || !pane || !titleRow) return;
+  const gap = 8;
+  const inPane = isPaneScrollLayout();
+  const highest = inPane ? titleRow.offsetHeight : (appHeader ? appHeader.offsetHeight : 0) + gap;
+  const room = inPane ? pane.clientHeight : window.innerHeight;
+  const lowest = Math.min(highest, room - dice.offsetHeight);
+  const scrolled = inPane ? pane.scrollTop : window.scrollY;
+  const wanted = diceColumnTop === null ? highest : diceColumnTop - (scrolled - diceColumnScroll);
+  diceColumnScroll = scrolled;
+  const top = Math.max(lowest, Math.min(highest, wanted));
+  if (top === diceColumnTop) return;
+  diceColumnTop = top;
+  dice.style.top = top + 'px';
+}
+
+// ---- SCROLL NAV (up / down arrows, one pair per pane) ----
 // Many things call updateScrollNav, often several times in a row. The measuring is done once, just before the
 // browser draws the next picture, so it never forces the page to be laid out an extra time.
 let scrollNavScheduled = false;
@@ -6213,28 +6267,44 @@ function updateScrollNav() {
 }
 
 function measureScrollNav() {
-  const nav = document.getElementById('scrollNav');
-  const upBtn = document.getElementById('scrollUpBtn');
-  const downBtn = document.getElementById('scrollDownBtn');
-  if (!nav || !upBtn || !downBtn) return;
-
   const EPS = 4;
   const scrollers = getPaneScrollers();
-  let canScrollUp;
-  let canScrollDown;
-  if (scrollers.length > 0) {
-    canScrollUp = scrollers.some((pane) => pane.scrollTop > EPS);
-    canScrollDown = scrollers.some((pane) => pane.scrollTop + pane.clientHeight < pane.scrollHeight - EPS);
-  } else {
-    canScrollUp = window.scrollY > EPS;
-    canScrollDown = window.scrollY + window.innerHeight < document.documentElement.scrollHeight - EPS;
-  }
+  const wide = isPaneScrollLayout();
 
-  upBtn.classList.toggle('shown', canScrollUp);
-  downBtn.classList.toggle('shown', canScrollDown);
+  // Everything is measured first and changed afterwards, so the page is laid out only once.
+  const states = Array.from(document.querySelectorAll('.scroll-nav')).map((nav) => {
+    const state = { nav: nav, up: false, down: false, left: '' };
+    if (wide) {
+      const pane = scrollers.find((el) => el.id === nav.dataset.pane);
+      if (pane) {
+        const rect = pane.getBoundingClientRect();
+        state.up = pane.scrollTop > EPS;
+        state.down = pane.scrollTop + pane.clientHeight < pane.scrollHeight - EPS;
+        state.left = Math.round(rect.left + rect.width / 2) + 'px';
+      }
+    } else if (nav.dataset.pane === 'paneGroup') {
+      // Narrow screen: the whole page scrolls, so one pair of arrows is enough.
+      state.up = window.scrollY > EPS;
+      state.down = window.scrollY + window.innerHeight < document.documentElement.scrollHeight - EPS;
+    }
+    return state;
+  });
 
-  nav.classList.toggle('both-visible', canScrollUp && canScrollDown);
-  nav.classList.toggle('visible', canScrollUp || canScrollDown);
+  states.forEach((state) => {
+    const nav = state.nav;
+    nav.querySelector('.scroll-nav-up').classList.toggle('shown', state.up);
+    nav.querySelector('.scroll-nav-down').classList.toggle('shown', state.down);
+    nav.classList.toggle('both-visible', state.up && state.down);
+    nav.classList.toggle('visible', state.up || state.down);
+    if (nav.style.left !== state.left) nav.style.left = state.left;
+  });
+}
+
+// Scrolls one pane (or, on a narrow screen, the page) to its top or bottom.
+function scrollPaneToEnd(paneId, toBottom) {
+  const pane = isPaneScrollLayout() ? document.getElementById(paneId) : null;
+  const scroller = pane || document.documentElement;
+  (pane || window).scrollTo({ top: toBottom ? scroller.scrollHeight : 0, behavior: 'smooth' });
 }
 
 // ====================================================================
@@ -7775,7 +7845,7 @@ async function applyImportPlan(plan, decisions) {
     }
     existingNames.add(name.toLowerCase());
     encounterIdCounter += 1;
-    newEncounters.push({ id: 'enc-' + Date.now() + '-' + encounterIdCounter, name: name, savedAt: Date.now(), combatants: converted });
+    newEncounters.push({ id: 'enc-' + Date.now() + '-' + encounterIdCounter, name: name, savedAt: Date.now(), imported: true, combatants: converted });
     result.encountersAdded.push(name);
   });
 
@@ -8953,13 +9023,11 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('monsterReactionBtn').addEventListener('click', rollMonsterReaction);
   document.getElementById('randomizeAttitudeBtn').addEventListener('click', randomizeAttitude);
 
-  // Scroll nav: up half scrolls to the very top, down half scrolls to
-  // the very bottom. Visibility/shape is recalculated on scroll,
-  // resize, and anywhere else page height can change (handled above
-  // and inside the relevant functions).
-  const scrollUpBtn = document.getElementById('scrollUpBtn');
-  const scrollDownBtn = document.getElementById('scrollDownBtn');
-  if (scrollUpBtn && scrollDownBtn) {
+  // Scroll nav: each pane has its own up and down arrow. Which arrows are
+  // shown is recalculated on scroll, on resize, when a pane or its contents
+  // change size, and in the functions that open and close things.
+  const scrollNavs = document.querySelectorAll('.scroll-nav');
+  if (scrollNavs.length > 0) {
     updateScrollNav();
     window.addEventListener('scroll', updateScrollNav, { passive: true });
     window.addEventListener('resize', updateScrollNav);
@@ -8967,20 +9035,25 @@ document.addEventListener('DOMContentLoaded', () => {
       const pane = document.getElementById(id);
       if (pane) pane.addEventListener('scroll', updateScrollNav, { passive: true });
     });
-    // On a wide screen the arrows move BOTH panes; on a narrow screen, the page.
-    scrollUpBtn.addEventListener('click', () => {
-      const scrollers = getPaneScrollers();
-      if (scrollers.length > 0) scrollers.forEach((pane) => pane.scrollTo({ top: 0, behavior: 'smooth' }));
-      else window.scrollTo({ top: 0, behavior: 'smooth' });
+    scrollNavs.forEach((nav) => {
+      const paneId = nav.dataset.pane;
+      nav.querySelector('.scroll-nav-up').addEventListener('click', () => scrollPaneToEnd(paneId, false));
+      nav.querySelector('.scroll-nav-down').addEventListener('click', () => scrollPaneToEnd(paneId, true));
     });
-    scrollDownBtn.addEventListener('click', () => {
-      const scrollers = getPaneScrollers();
-      if (scrollers.length > 0) {
-        scrollers.forEach((pane) => pane.scrollTo({ top: pane.scrollHeight, behavior: 'smooth' }));
-      } else {
-        window.scrollTo({ top: document.documentElement.scrollHeight, behavior: 'smooth' });
-      }
-    });
+
+    syncDiceColumn();
+    window.addEventListener('resize', syncDiceColumn);
+    window.addEventListener('scroll', syncDiceColumn, { passive: true });
+    document.getElementById('paneGroup').addEventListener('scroll', syncDiceColumn, { passive: true });
+    if (typeof ResizeObserver !== 'undefined') {
+      const sizeWatcher = new ResizeObserver(() => {
+        syncDiceColumn();
+        updateScrollNav();
+      });
+      document.querySelectorAll(
+        '.app-header, #paneGroup, #paneGroup > *, #paneDice, #paneLookup, .lookup-panel'
+      ).forEach((el) => sizeWatcher.observe(el));
+    }
 
     // Scroll wheel on a wide screen: over a pane, only that pane scrolls (the
     // browser does that by itself). Anywhere else (the gap between the panes,
