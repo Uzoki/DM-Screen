@@ -2682,15 +2682,60 @@ details.condition-dropdown[open] > summary::before {
 .report-radio {
     display: flex;
     align-items: center;
-    gap: 6px;
-    margin: 4px 0;
+    gap: 10px;
+    margin: 5px 0;
+    padding: 7px 10px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
     font-size: 0.78rem;
-    color: var(--text);
+    color: var(--text-muted);
     cursor: pointer;
 }
 
+.report-radio:hover {
+    border-color: var(--gold);
+}
+
+.report-radio:has(input:checked) {
+    border-color: var(--gold-bright);
+    background: rgba(201, 162, 39, 0.18);
+    color: var(--text);
+    font-weight: 700;
+}
+
+/* An empty ring; the chosen one is filled with gold and has a tick in it */
 .report-radio input {
-    accent-color: var(--gold);
+    appearance: none;
+    flex: none;
+    display: grid;
+    place-content: center;
+    width: 20px;
+    height: 20px;
+    margin: 0;
+    border: 2px solid var(--text-muted);
+    border-radius: 50%;
+    background: transparent;
+    cursor: pointer;
+}
+
+.report-radio input:checked {
+    border-color: var(--gold-bright);
+    background: var(--gold-bright);
+}
+
+.report-radio input:checked::before {
+    content: "";
+    width: 5px;
+    height: 10px;
+    margin-top: -2px;
+    border: solid var(--bg);
+    border-width: 0 3px 3px 0;
+    transform: rotate(45deg);
+}
+
+.report-radio input:focus-visible {
+    outline: 2px solid var(--text);
+    outline-offset: 2px;
 }
 
 .imported-actions {

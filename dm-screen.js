@@ -6466,6 +6466,12 @@ function getSiteNameIndex() {
         // "Goblin (2014)" has the plain name "Goblin" as its combatName, and an import calls it that.
         if (entry.combatName) names.push(normalizeNameKey(entry.combatName));
         if (titleMatch && source && normalizeSourceKey(titleMatch[2]) === sourceKey) names.push(normalizeNameKey(titleMatch[1]));
+        const numbered = /^(.*?)\s*\(\d{1,2}\)$/.exec(String(entry.title));
+        if (numbered) {
+          const plain = normalizeNameKey(numbered[1]);
+          if (!monstersByName.has(plain)) monstersByName.set(plain, []);
+          if (monstersByName.get(plain).indexOf(entry.id) === -1) monstersByName.get(plain).push(entry.id);
+        }
         names.forEach((n) => {
           if (!n) return;
           if (!monstersBySource.has(n + '|' + sourceKey)) monstersBySource.set(n + '|' + sourceKey, entry.id);
@@ -6953,18 +6959,46 @@ function buildImportedParentEntry(id, kind, noun, children) {
   };
 }
 
+// Which imported stat blocks are in use: Improved Initiative id -> the names of the encounters that use it.
+function importedStatBlockUsers() {
+  const users = new Map();
+  allCombatantLists(savedEncounters).forEach((list) => {
+    (list.combatants || []).forEach((c) => {
+      const rawId = c && c.statBlockId ? importedDomIdToRawId.get(c.statBlockId) : undefined;
+      if (rawId === undefined) return;
+      if (!users.has(rawId)) users.set(rawId, new Set());
+      users.get(rawId).add(list.name);
+    });
+  });
+  return users;
+}
+
 async function deleteImportedItems(kind, rawId) {
   const isMonster = kind === 'monster' || kind === 'monsters';
   const map = isMonster ? importedCreatures : importedSpells;
   const prefix = isMonster ? 'Creatures.' : 'Spells.';
-  const ids = rawId === null ? Array.from(map.keys()) : [rawId];
+  const noun = isMonster ? 'stat block' : 'spell';
+  let ids = rawId === null ? Array.from(map.keys()) : [rawId];
   if (ids.length === 0) return;
 
-  const noun = isMonster ? 'stat block' : 'spell';
-  const question =
-    rawId === null
-      ? 'Delete all ' + ids.length + ' imported ' + noun + (ids.length === 1 ? '' : 's') + '?'
-      : 'Delete the imported ' + noun + ' "' + String((map.get(rawId) && map.get(rawId).Name) || rawId) + '"?';
+  // Stat blocks that saved encounters or the turn order need are kept by "Delete all"; deleting one by itself asks first.
+  const usedBy = isMonster ? importedStatBlockUsers() : new Map();
+  const all = ids.length;
+  if (rawId === null) ids = ids.filter((id) => !usedBy.has(id));
+  const kept = all - ids.length;
+  if (ids.length === 0) {
+    showToast('Nothing deleted: every imported stat block is used in a saved encounter or the turn order', 5000);
+    return;
+  }
+
+  let question;
+  if (rawId === null) {
+    question = 'Delete ' + (kept > 0 ? '' : 'all ') + ids.length + ' imported ' + noun + (ids.length === 1 ? '' : 's') + '?';
+    if (kept > 0) question += ' The other ' + kept + (kept === 1 ? ' is' : ' are') + ' kept, because saved encounters or the turn order use ' + (kept === 1 ? 'it.' : 'them.');
+  } else {
+    question = 'Delete the imported ' + noun + ' "' + String((map.get(rawId) && map.get(rawId).Name) || rawId) + '"?';
+    if (usedBy.has(rawId)) question += ' These will lose their stat block: ' + limitedLines(Array.from(usedBy.get(rawId)), 5).join(', ') + '.';
+  }
   const confirmed = await confirmAction(question, 'Delete');
   if (!confirmed) return;
 
@@ -7427,6 +7461,80 @@ function convertIINotesToCounters(groups, notes, reactionsSpent) {
   return { counters: converted > 0 ? counters : null, converted: converted, unmatched: unmatched };
 }
 
+// ---- RECONNECTING COMBATANTS TO THEIR STAT BLOCKS ----
+// A combatant only remembers the id of its stat block. When that stat block is gone (an imported one that was
+// deleted), the combatant is left without one. An Improved Initiative file has a full copy of the stat block
+// inside every combatant, so importing the file again can repair this, also in encounters that are not imported
+// again. A stat block is only used when its name, its old id or the encounter shows that it is the right one.
+
+function findCombatantsWithoutStatBlock(lists) {
+  const found = [];
+  lists.forEach((list) => {
+    (list.combatants || []).forEach((c) => {
+      if (c && c.statBlockId && !lazyEntryHtml.has(c.statBlockId)) found.push({ list: list.name, combatant: c });
+    });
+  });
+  return found;
+}
+
+function allCombatantLists(encounters) {
+  return [{ name: 'Turn order', combatants: combatants }].concat(encounters);
+}
+
+// "Goblin 3" and "Goblin" are the same creature.
+function combatantNameKeys(name) {
+  const full = normalizeNameKey(name);
+  const base = normalizeNameKey(String(name == null ? '' : name).replace(/\s+\d+$/, ''));
+  return base && base !== full ? [full, base] : [full];
+}
+
+// Every stat block in the import files that a combatant could have been using.
+function collectStatBlockSources(plan) {
+  const sources = [];
+  const add = (sb, id, names, encounter, maxHp) => {
+    if (!sb || typeof sb !== 'object' || sb.Player) return;
+    const hash = statBlockContentHash(sb);
+    const keys = new Set();
+    names.forEach((n) => {
+      if (n) combatantNameKeys(n).forEach((k) => keys.add(k));
+    });
+    keys.delete('');
+    // The ids this stat block can have been given by an earlier import.
+    const ids = [importedMonsterDomId(id), importedMonsterDomId(id + '_' + hash)];
+    sources.push({ sb: sb, hash: hash, names: keys, ids: ids, encounter: encounter, maxHp: maxHp });
+  };
+  plan.encounters.forEach((enc) => {
+    enc.combatants.forEach((c) => {
+      if (!c || typeof c !== 'object' || c.PersistentCharacterId) return;
+      const sb = c.StatBlock || c.Statblock;
+      if (!sb || typeof sb !== 'object') return;
+      const maxHp = toNumber(c.MaxHP !== undefined ? c.MaxHP : sb.HP && sb.HP.Value, null);
+      add(sb, String(sb.Id || makeIIId(sb.Name)), [sb.Name, c.Alias], encounterFinalName(enc).trim().toLowerCase(), maxHp);
+    });
+  });
+  plan.creatures.forEach((c) => add(c.sb, c.id, [c.sb.Name], null, toNumber(c.sb.HP && c.sb.HP.Value, null)));
+  return sources;
+}
+
+// The stat block that belongs to this combatant, or null when it is not certain which one it is.
+function findStatBlockSourceFor(combatant, encounterName, sources) {
+  const nameKeys = combatantNameKeys(combatant.name);
+  const sameName = (s) => nameKeys.some((k) => s.names.has(k));
+  const sameId = (s) => s.ids.indexOf(combatant.statBlockId) !== -1;
+  const enc = String(encounterName).trim().toLowerCase();
+  const sameEncounter = (s) => s.encounter !== null && (s.encounter === enc || s.encounter === enc.replace(/ \(\d+\)$/, ''));
+  const sameHp = (s) => s.maxHp === combatant.maxHp;
+  const only = (list) => (list.length > 0 && list.every((s) => s.hash === list[0].hash) ? list[0] : null);
+  const pick = (list) => only(list) || only(list.filter(sameEncounter)) || only(list.filter(sameHp)) || only(list.filter((s) => sameEncounter(s) && sameHp(s)));
+  return (
+    only(sources.filter((s) => s.ids[1] === combatant.statBlockId)) || // the old id names this exact version
+    pick(sources.filter((s) => sameId(s) && sameName(s))) ||
+    pick(sources.filter((s) => sameEncounter(s) && sameName(s))) ||
+    pick(sources.filter(sameName)) ||
+    pick(sources.filter(sameId))
+  );
+}
+
 // ---- THE IMPORT PLAN ----
 
 function combinePayloads(payloads) {
@@ -7440,11 +7548,20 @@ function combinePayloads(payloads) {
     p.skipped.forEach((line) => plan.skipped.push(p.file + ': ' + line));
     plan.ignoredKeys += p.ignoredKeys;
   });
+  // Encounters with the same name (capitals do not count) inside the files are all kept: the second one gets a number.
+  const used = new Set();
+  plan.encounters.forEach((enc) => {
+    const base = encounterFinalName(enc).trim() || 'Imported encounter';
+    let name = base;
+    for (let n = 2; used.has(name.toLowerCase()); n++) name = base + ' (' + n + ')';
+    used.add(name.toLowerCase());
+    enc.uniqueName = name;
+  });
   return plan;
 }
 
 function encounterFinalName(enc) {
-  return enc.path ? enc.path + ' / ' + enc.name : enc.name;
+  return enc.uniqueName || (enc.path ? enc.path + ' / ' + enc.name : enc.name);
 }
 
 function analyseConflicts(plan) {
@@ -7494,11 +7611,15 @@ async function applyImportPlan(plan, decisions) {
     creaturesAdded: [], creaturesUpdated: [], creaturesSkipped: 0,
     spellsAdded: [], spellsUpdated: [], spellsSkipped: 0,
     embeddedAdded: [],
+    reconnected: [], stillWithoutStatBlock: [],
     encountersAdded: [], encountersSkipped: [], encountersEmpty: [],
     players: [],
     countersConverted: 0, countersUnmatched: [],
     warnings: []
   };
+
+  // Looked up before anything is added: a new stat block could get the id of a deleted one.
+  const withoutStatBlock = new Set(findCombatantsWithoutStatBlock(allCombatantLists(savedEncounters)).map((x) => x.combatant));
 
   const newCreatures = new Map(importedCreatures);
   const newSpells = new Map(importedSpells);
@@ -7658,6 +7779,29 @@ async function applyImportPlan(plan, decisions) {
     result.encountersAdded.push(name);
   });
 
+  // Combatants whose stat block is gone get it back. Copies are changed, so nothing happens if storing fails.
+  const statBlockSources = withoutStatBlock.size > 0 ? collectStatBlockSources(plan) : [];
+  const reconnect = (list, listName) =>
+    (list || []).map((c) => {
+      if (!withoutStatBlock.has(c)) return c;
+      const source = findStatBlockSourceFor(c, listName, statBlockSources);
+      const resolved = source ? resolveStatBlock(source.sb) : null;
+      if (!resolved) {
+        result.stillWithoutStatBlock.push(listName + ': ' + c.name);
+        return c;
+      }
+      result.reconnected.push(listName + ': ' + c.name);
+      return Object.assign({}, c, { statBlockId: resolved.id });
+    });
+  if (withoutStatBlock.size > 0) {
+    newEncounters.forEach((enc, index) => {
+      if ((enc.combatants || []).some((c) => withoutStatBlock.has(c))) {
+        newEncounters[index] = Object.assign({}, enc, { combatants: reconnect(enc.combatants, enc.name) });
+      }
+    });
+  }
+  const newCombatants = reconnect(combatants, 'Turn order');
+
   // 4. store everything. The library goes first, in a single transaction: if it fails, nothing has changed yet.
   if (puts.length > 0) {
     try {
@@ -7673,8 +7817,9 @@ async function applyImportPlan(plan, decisions) {
   importedSpells = newSpells;
   playerProfiles = newProfiles;
   savedEncounters = newEncounters;
-  if (result.encountersAdded.length > 0) {
-    lastEncounterName = result.encountersAdded[result.encountersAdded.length - 1];
+  combatants = newCombatants;
+  if (result.encountersAdded.length > 0) lastEncounterName = result.encountersAdded[result.encountersAdded.length - 1];
+  if (result.encountersAdded.length > 0 || result.reconnected.length > 0) {
     if (!persistSavedEncounters(true)) {
       result.warnings.push('The saved encounters could not be stored in the browser (its storage is full or blocked). They are available until this page is closed.');
     }
@@ -7686,6 +7831,7 @@ async function applyImportPlan(plan, decisions) {
   }
   renderImportedLibrary();
   renderSavedEncounters();
+  combatStatBlockKey = '';
   render();
   return result;
 }
@@ -7913,6 +8059,7 @@ function buildResultSpec(result, problems, plan) {
   nameLines(result.spellsUpdated, (n) => n + ' spell updated (it was already imported)', (c) => c + ' spells updated (they were already imported)').forEach((l) => lines.push(l));
   nameLines(result.encountersAdded, (n) => '"' + n + '" saved encounter imported', (c) => c + ' saved encounters imported').forEach((l) => lines.push(l));
   nameLines(result.embeddedAdded, (n) => n + ' stat block created from a saved encounter', (c) => c + ' stat blocks created from saved encounters').forEach((l) => lines.push(l));
+  nameLines(result.reconnected, (n) => n + ' has its stat block again', (c) => c + ' combatants have their stat block again').forEach((l) => lines.push(l));
   nameLines(result.players, (n) => n + ': AC and max HP remembered', (c) => c + ' players: AC and max HP remembered').forEach((l) => lines.push(l));
 
   const notes = [];
@@ -7937,6 +8084,10 @@ function buildResultSpec(result, problems, plan) {
       plural(result.countersUnmatched.length, 'counter note could not be matched with certainty and was left unticked', 'counter notes could not be matched with certainty and were left unticked') + ':'
     );
     limitedLines(result.countersUnmatched, REPORT_DETAIL_LIMIT).forEach((l) => attention.push('   ' + l));
+  }
+  if (result.stillWithoutStatBlock.length > 0) {
+    attention.push(plural(result.stillWithoutStatBlock.length, 'combatant still has', 'combatants still have') + ' no stat block:');
+    limitedLines(result.stillWithoutStatBlock, REPORT_DETAIL_LIMIT).forEach((l) => attention.push('   ' + l));
   }
   if (plan.skipped.length > 0) {
     attention.push(plural(plan.skipped.length, 'entry was', 'entries were') + ' left out because ' + (plan.skipped.length === 1 ? 'it' : 'they') + ' could not be read:');
@@ -7998,11 +8149,11 @@ function buildPreviewSpec(plan, conflicts, problems) {
       title: plural(conflicts.encounters.length, 'saved encounter has', 'saved encounters have') + ' the same name as one you already have',
       lines: conflicts.encounters.length <= REPORT_LIST_LIMIT ? conflicts.encounters : [],
       options: [
-        { value: 'both', label: 'Keep both (the new one gets a number)' },
+        { value: 'skip', label: 'Skip the new ones' },
         { value: 'replace', label: 'Replace the existing ones' },
-        { value: 'skip', label: 'Skip the new ones' }
+        { value: 'both', label: 'Keep both (the new one gets a number)' }
       ],
-      value: 'both'
+      value: 'skip'
     });
   }
   problemBlocks(problems).forEach((b) => blocks.push(b));
@@ -8059,7 +8210,7 @@ async function runImport(fileList) {
       return;
     }
 
-    let decisions = { creatures: 'skip', spells: 'skip', encounters: 'both' };
+    let decisions = { creatures: 'skip', spells: 'skip', encounters: 'skip' };
     const conflicts = analyseConflicts(plan);
     if (conflicts.any) {
       const answer = await showImportScreen(buildPreviewSpec(plan, conflicts, problems));
@@ -8212,7 +8363,11 @@ async function exportBackup() {
     const pad = (n) => String(n).padStart(2, '0');
     const filename = 'dm-screen-backup-' + now.getFullYear() + '-' + pad(now.getMonth() + 1) + '-' + pad(now.getDate()) + '.json';
     downloadTextFile(filename, text);
-    showToast('Backup downloaded: ' + filename, 4000);
+    const missing = findCombatantsWithoutStatBlock(allCombatantLists(savedEncounters)).length;
+    showToast(
+      'Backup downloaded: ' + filename + (missing > 0 ? ' (' + plural(missing, 'combatant in it has', 'combatants in it have') + ' lost their stat block)' : ''),
+      missing > 0 ? 8000 : 4000
+    );
   } catch (err) {
     showToast('Could not create the backup: ' + (err && err.message ? err.message : err), 6000);
   }
