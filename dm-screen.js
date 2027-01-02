@@ -3372,7 +3372,7 @@ async function handleCounterReset(button) {
 // A window that compares the monsters in the turn order with the party. A combatant stands for one TYPE of monster, so
 // each combatant remembers how many of it there are (combatant.count; not there = 1) and whether it fights on the
 // players' side (combatant.ally). Both are part of the combatant, so Undo, saved encounters, export and import keep
-// them. Allies are left out of the sum.
+// them. Allies fight the enemies, so they are subtracted from the sum.
 
 const BALANCE_CR_XP = {
   0: 10, 0.125: 25, 0.25: 50, 0.5: 100, 1: 200, 2: 450, 3: 700, 4: 1100, 5: 1800, 6: 2300, 7: 2900, 8: 3900, 9: 5000, 10: 5900,
@@ -3470,24 +3470,41 @@ function getBalanceMultiplier(monsterCount, players) {
   return steps[step];
 }
 
-// foes = [{ cr, xp, count }]. Returns { spent, limits, verdict, step }; step 0 = under the lowest difficulty.
-function computeBalance(rulesKey, players, level, foes) {
+// foes and allies = [{ cr, xp, count }]. The allies are subtracted from the foes, but never below 0. In 2014 that happens
+// before the multiplier, which depends on the number of foes: equal sides then cancel out. Returns { spent, sum (how
+// spent was worked out, as text, when there are allies), starts, index, verdict }: starts = where each box of the scale
+// begins (the first one, at 0, is under the lowest difficulty), index = the box this encounter is in.
+function computeBalance(rulesKey, players, level, foes, allies) {
   const rules = BALANCE_RULES[rulesKey];
   const limits = rules.perPlayer[level - 1].map((n) => n * players);
-  const sum = (field) => foes.reduce((total, foe) => total + foe[field] * foe.count, 0);
-  let spent = sum(rulesKey === 'mcdm' ? 'cr' : 'xp');
-  if (rulesKey === 'dnd2014') spent = Math.floor(spent * getBalanceMultiplier(foes.reduce((total, foe) => total + foe.count, 0), players));
+  const field = rulesKey === 'mcdm' ? 'cr' : 'xp';
+  const add = (list) => list.reduce((total, c) => total + c[field] * c.count, 0);
+  const against = add(foes);
+  const helping = add(allies || []);
+  const multiplier = rulesKey === 'dnd2014' ? getBalanceMultiplier(foes.reduce((total, foe) => total + foe.count, 0), players) : 1;
+  let spent = Math.max(0, against - helping) * multiplier;
+  if (rulesKey === 'dnd2014') spent = Math.floor(spent);
+  let sum = '';
+  if (helping > 0) {
+    sum = formatBalanceNumber(against) + ' \u2212 ' + formatBalanceNumber(helping);
+    if (multiplier !== 1) sum = '(' + sum + ') \u00d7 ' + multiplier;
+    sum += ' = ' + formatBalanceNumber((against - helping) * multiplier).replace('-', '\u2212');
+  }
 
-  let step = 0;
-  limits.forEach((limit, i) => {
-    if (spent >= limit) step = i + 1;
-  });
-  let verdict = step === 0 ? 'Below ' + rules.names[0] : rules.names[step - 1];
   // Flee, Mortals! and 2024 have no name for what lies far above their highest difficulty.
+  const starts = [0].concat(limits);
   const top = limits[limits.length - 1];
-  const farAbove = rulesKey === 'mcdm' ? top + (top - limits[limits.length - 2]) / 2 : rulesKey === 'dnd2024' ? top * 1.5 : Infinity;
-  if (spent >= farAbove) verdict = 'Beyond ' + rules.names[rules.names.length - 1];
-  return { spent: spent, limits: limits, verdict: verdict, step: step };
+  if (rulesKey === 'mcdm') starts.push(top + (top - limits[limits.length - 2]) / 2);
+  else if (rulesKey === 'dnd2024') starts.push(top * 1.5);
+
+  let index = 0;
+  starts.forEach((start, i) => {
+    if (spent >= start) index = i;
+  });
+  let verdict = rules.names[index - 1];
+  if (index === 0) verdict = 'Below ' + rules.names[0];
+  else if (index > rules.names.length) verdict = 'Beyond ' + rules.names[rules.names.length - 1];
+  return { spent: spent, sum: sum, starts: starts, index: index, verdict: verdict };
 }
 
 function formatBalanceNumber(n) {
@@ -3533,14 +3550,15 @@ function renderBalanceResult() {
   const highest = level && balanceState.rules === 'mcdm' ? BALANCE_RULES.mcdm.highestCr[level - 1] : null;
 
   const foes = [];
-  let tooStrong = false;
+  const allies = [];
+  const tooStrong = [];
   getBalanceCombatants().forEach((c) => {
     const cr = getCombatantCr(c);
     const over = !!(cr && highest !== null && !isAlly(c) && cr.cr > highest);
-    if (over) tooStrong = true;
+    if (over) tooStrong.push(c.name + ' (CR ' + cr.text + ')');
     const row = Array.from(document.querySelectorAll('#balanceMonsters .balance-row[data-id]')).find((el) => el.dataset.id === c.id);
     if (row) row.querySelector('.balance-cr').classList.toggle('balance-over', over);
-    if (cr && !isAlly(c)) foes.push({ cr: cr.cr, xp: cr.xp, count: getMonsterCount(c) });
+    if (cr) (isAlly(c) ? allies : foes).push({ cr: cr.cr, xp: cr.xp, count: getMonsterCount(c) });
   });
 
   if (!players || !level || foes.length === 0) {
@@ -3549,38 +3567,38 @@ function renderBalanceResult() {
   }
 
   const rules = BALANCE_RULES[balanceState.rules];
-  const main = computeBalance(balanceState.rules, players, level, foes);
+  const main = computeBalance(balanceState.rules, players, level, foes, allies);
 
-  // The bar: each difficulty starts at its own mark, and the white line is this encounter.
-  const end = Math.max(main.limits[main.limits.length - 1] * 1.25, main.spent * 1.05);
-  const at = (n) => Math.round((n / end) * 1000) / 10;
-  const marks = [0].concat(main.limits);
-  const colors = BALANCE_COLORS.slice(0, main.limits.length).concat(BALANCE_COLORS[4]);
-  const stripes = marks.map((mark, i) => colors[i] + ' ' + at(mark) + '% ' + (i + 1 < marks.length ? at(marks[i + 1]) : 100) + '%');
-  const labels = [];
-  main.limits.forEach((limit, i) => {
-    // Two marks that (almost) coincide share one label, so the texts never cover each other.
-    const last = labels[labels.length - 1];
-    if (last && at(limit) - last.at < 13) last.text += '<br>' + rules.names[i] + ' ' + formatBalanceNumber(limit);
-    else labels.push({ at: at(limit), text: rules.names[i] + ' ' + formatBalanceNumber(limit) });
+  // The scale: one box per difficulty, all equally wide, so close limits never touch each other. The box this
+  // encounter is in is lit up, and the white line shows how far into that box it is.
+  const names = ['Below ' + rules.names[0]].concat(rules.names, main.starts.length > rules.names.length + 1 ? ['Beyond ' + rules.names[rules.names.length - 1]] : []);
+  const boxes = names.map((name, i) => {
+    const from = main.starts[i];
+    const to = i + 1 < main.starts.length ? main.starts[i + 1] : from * 1.5;
+    const into = to > from ? Math.min(1, (main.spent - from) / (to - from)) : 0;
+    return (
+      '<div class="balance-box-step' + (i === main.index ? ' active' : '') + '" style="--step-color: ' + BALANCE_COLORS[i] + '">' +
+      '<span class="balance-strip">' + (i === main.index ? '<i style="left: ' + Math.round(20 + into * 960) / 10 + '%"></i>' : '') + '</span>' +
+      '<span>' + name + '</span>' +
+      '<span class="balance-from">' + (i === 0 ? 'under ' + formatBalanceNumber(main.starts[1]) : 'from ' + formatBalanceNumber(from)) + '</span></div>'
+    );
   });
 
   const others = Object.keys(BALANCE_RULES)
     .filter((key) => key !== balanceState.rules)
     .map((key) => {
-      const other = computeBalance(key, players, level, foes);
+      const other = computeBalance(key, players, level, foes, allies);
       return escapeHtml(BALANCE_RULES[key].label) + ': ' + other.verdict + ' (' + formatBalanceNumber(other.spent) + ' ' + BALANCE_RULES[key].unit + ')';
     });
 
-  const tallest = labels.reduce((most, label) => Math.max(most, label.text.split('<br>').length), 1);
   result.innerHTML =
-    '<div class="balance-verdict"><strong>' + main.verdict + '</strong><span>' + formatBalanceNumber(main.spent) + ' ' + rules.unit +
-    (highest !== null ? ' \u00b7 <span class="' + (tooStrong ? 'balance-over' : '') + '">highest CR for one monster: ' + highest + '</span>' : '') +
+    '<div class="balance-verdict"><strong>' + main.verdict + '</strong><span>' + (main.sum || formatBalanceNumber(main.spent)) + ' ' + rules.unit +
+    (highest !== null ? ' \u00b7 highest allowed CR: ' + highest : '') +
     '</span></div>' +
-    '<div class="balance-bar" style="background: linear-gradient(90deg, ' + stripes.join(', ') + '); margin-bottom: ' + (10 + tallest * 14) + 'px">' +
-    '<i style="left: ' + at(main.spent) + '%"></i>' +
-    labels.map((label) => '<span style="left: ' + label.at + '%">' + label.text + '</span>').join('') +
-    '</div>' +
+    (tooStrong.length > 0
+      ? '<p class="balance-warning">\u26a0 Above the highest allowed CR of ' + highest + ': ' + escapeHtml(tooStrong.join(', ')) + '</p>'
+      : '') +
+    '<div class="balance-scale">' + boxes.join('') + '</div>' +
     '<div class="balance-others">' + others.join(' \u00b7 ') + '</div>';
 }
 

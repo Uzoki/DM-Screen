@@ -3504,7 +3504,7 @@ input.duration-input {
 }
 
 .balance-over {
-    color: #ff6b5e;
+    color: #ff4136;
     font-weight: 700;
 }
 
@@ -3521,32 +3521,67 @@ input.duration-input {
     color: var(--gold-bright);
 }
 
-.balance-bar {
-    position: relative;
-    height: 10px;
-    margin: 12px 0 24px;
-    border-radius: 5px;
+.balance-warning {
+    margin: 6px 0 0;
+    font-size: 0.8rem;
+    font-weight: 600;
+    color: #ff4136;
 }
 
-.balance-bar i {
+.balance-scale {
+    display: flex;
+    gap: 4px;
+    margin: 10px 0 12px;
+}
+
+.balance-box-step {
+    flex: 1 1 0;
+    min-width: 0;
+    display: flex;
+    flex-direction: column;
+    align-items: center;
+    padding-bottom: 4px;
+    overflow: hidden;
+    border: 1px solid var(--border);
+    border-radius: 5px;
+    font-size: 0.72rem;
+    text-align: center;
+    color: var(--text-muted);
+}
+
+.balance-box-step.active {
+    border-color: var(--step-color);
+    background: color-mix(in srgb, var(--step-color) 30%, transparent);
+    color: var(--text);
+    font-weight: 700;
+}
+
+.balance-strip {
+    position: relative;
+    align-self: stretch;
+    height: 8px;
+    margin-bottom: 4px;
+    background: var(--step-color);
+    opacity: 0.55;
+}
+
+.balance-box-step.active .balance-strip {
+    opacity: 1;
+}
+
+.balance-strip i {
     position: absolute;
-    top: -4px;
+    top: 0;
     width: 3px;
-    height: 18px;
-    margin-left: -1.5px;
-    border-radius: 2px;
+    height: 100%;
+    transform: translateX(-50%);
     background: #fff;
     box-shadow: 0 0 0 1px #000;
 }
 
-.balance-bar span {
-    position: absolute;
-    top: 13px;
-    transform: translateX(-50%);
-    font-size: 0.68rem;
-    text-align: center;
-    white-space: nowrap;
-    color: var(--text-muted);
+.balance-from {
+    font-size: 0.66rem;
+    font-weight: 400;
 }
 
 .balance-others {
