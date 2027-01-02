@@ -176,9 +176,7 @@ feats-data.js
 rules-data.js (this project's own file, not sourced from a rulebook)
   Flat entries use plain dropX-style ids (dropCombat, dropCover, etc.);
   grouped topics use rules-{name} containers with rules-{name}-{sub}
-  children (e.g. rules-magic-item-tables containing
-  rules-magic-item-table-a through rules-magic-item-table-i;
-  rules-businesses containing rules-business-downtime-profits and
+  children (e.g. rules-businesses containing rules-business-downtime-profits and
   rules-business-alternative-profits). Other groups of the same kind:
   rules-spellcasting-*, rules-encounter-*, rules-environment-* (inside
   rules-environmental-effects), rules-trap-* (inside rules-sample-traps),
@@ -198,8 +196,29 @@ rules-data.js (this project's own file, not sourced from a rulebook)
   data-driven ones (rules-downtime-buy-magic-item, rules-downtime-
   carousing, rules-downtime-crime, rules-downtime-gambling, rules-
   downtime-pit-fighting, rules-downtime-research).
-  111 rules-data.js ids + these hand-written index.html ids. See
+  101 rules-data.js ids + these hand-written index.html ids. See
   COMPLETE ID REFERENCE below for the full list.
+
+generators-data.js  (the "Generators" dropdown, dropGenerators)
+  Weather:         generators-weather (the roller and everything below it),
+                   weather-{name}, e.g. weather-rain, weather-high-winds,
+                   weather-solar-eclipse; weather-tables = the four seasonal
+                   tables. "Clear Skies" and "Light Clouds" share ONE entry:
+                   weather-clear-skies-light-clouds.
+  Magic Item Tables: moved here from rules-data.js with the SAME ids
+                   (rules-magic-item-tables, rules-magic-item-table-a to -i).
+  Others:          generators-others, links to every rollable table and roller
+                   elsewhere on the site. These links may carry one extra
+                   attribute: data-roll-table="N" (scroll to the Nth table with
+                   a roll button in that entry) or data-focus="ELEMENT-ID".
+                   Add a line there when a new rollable table is added elsewhere.
+  Roll buttons are added by dm-screen.js to every table whose header is a die
+  ("d6", "1d100", "d100 + Mod"); they are never written in a data file.
+  Weather words: in the Weather entries a named weather links to its weather-*
+  entry; ordinary uses do not ("it rains ash", "Rain falls upwards", "smoke
+  clouds", "lightning flashes and thunder crashes", "lightning bolt" = a bolt of
+  weather, not the spell). Outside the Weather entries, "rain", "snow" or "wind"
+  do not link to weather-*: the official rules are rules-environment-*.
 
 items-data.js  (Equipment — all non-magical gear; renders inside the "Items" dropdown)
   Root:            items-equipment  (container, empty html)
@@ -309,7 +328,7 @@ monsters-data.js  (Monsters — stat blocks in the 2024 layout; renders in the "
 
 Top-level Reference-pane dropdown wrappers (for "see the X dropdown
 above" style links, already used inside rules-glossary-data.js):
-  dropRules, dropConditions, dropNpcReactions, dropRulesGlossary,
+  dropGenerators, dropRules, dropConditions, dropNpcReactions, dropRulesGlossary,
   dropLore, dropSpells, dropClasses, dropFeats, dropItems, dropMonsters
   These whole-dropdown ids are also valid link targets in their own
   right for cross-referencing an entire section from elsewhere — e.g.
@@ -767,7 +786,7 @@ to match" above). Includes group/category/letter container ids as well
 as individual entries — containers are real, clickable <details> targets
 too (e.g. lore-outer-planes is used as a link target elsewhere on the
 site), even though most links will point at individual entries.
-9,497 ids total, zero duplicates across the whole site.
+9,517 ids total, zero duplicates across the whole site.
 
 -----------------------------------------------------------------------
 RULES-GLOSSARY-DATA.JS  (172 entries, pattern: glossary-{term})
@@ -1667,8 +1686,43 @@ spell-school-necromancy	Necromancy
 spell-school-transmutation	Transmutation
 
 -----------------------------------------------------------------------
+GENERATORS-DATA.JS  (30 entries: weather-{name}, generators-{name}, and the
+Magic Item Tables, which keep their rules-magic-item-table-{x} ids)
+-----------------------------------------------------------------------
+rules-magic-item-tables	Magic Item Tables
+rules-magic-item-table-a	Table A
+rules-magic-item-table-b	Table B
+rules-magic-item-table-c	Table C
+rules-magic-item-table-d	Table D
+rules-magic-item-table-e	Table E
+rules-magic-item-table-f	Table F
+rules-magic-item-table-g	Table G
+rules-magic-item-table-h	Table H
+rules-magic-item-table-i	Table I
+generators-weather	Weather
+weather-clear-skies-light-clouds	Clear Skies / Light Clouds
+weather-heavy-clouds	Heavy Clouds
+weather-rain	Rain
+weather-heavy-rain	Heavy Rain
+weather-freezing-cold	Freezing Cold
+weather-snow	Snow
+weather-scorching-heat	Scorching Heat
+weather-high-winds	High Winds
+weather-thunderstorm	Thunderstorm
+weather-blizzard	Blizzard
+weather-strange-phenomena	Strange Phenomena
+weather-ashfall	Ashfall
+weather-solar-eclipse	Solar Eclipse
+weather-strange-lights	Strange Lights
+weather-meteor-shower	Meteor Shower
+weather-malevolent-storm	Malevolent Storm
+weather-wild-magic-storm	Wild Magic Storm
+weather-tables	Weather Tables
+generators-others	Others
+
+-----------------------------------------------------------------------
 RULES-DATA.JS + hand-written index.html Rules blocks
-(111 rules-data.js entries + 19 hand-written dropX/rules-downtime-* ids)
+(101 rules-data.js entries + 19 hand-written dropX/rules-downtime-* ids)
 -----------------------------------------------------------------------
 dropAbilityScoreModifiers	Ability Score Modifiers
 dropAttackModifiers	Attack Modifiers
@@ -1709,16 +1763,6 @@ dropImprovisedDamage	Improvised Damage
 dropLanguages	Languages
 dropLifestyleCosts	Lifestyle Costs
 dropLycanthropy	Lycanthropy
-rules-magic-item-tables	Magic Item Tables
-rules-magic-item-table-a	Table A
-rules-magic-item-table-b	Table B
-rules-magic-item-table-c	Table C
-rules-magic-item-table-d	Table D
-rules-magic-item-table-e	Table E
-rules-magic-item-table-f	Table F
-rules-magic-item-table-g	Table G
-rules-magic-item-table-h	Table H
-rules-magic-item-table-i	Table I
 dropMountedCombat	Mounted Combat
 dropMovingJumpingClimbing	Moving, Jumping & Climbing
 dropMulticlassing	Multiclassing

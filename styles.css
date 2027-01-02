@@ -26,7 +26,8 @@ html {
     --gold: #c9a227;
     --gold-bright: #e6c250;
     --danger: #a3453f;
-    --monster-bar: #c23b33;
+    --monster-bar: #cf7a33;
+    --ally-bar: #b4b63a;
     --success: #5a9c5a;
     --radius: 8px;
 
@@ -937,8 +938,14 @@ button {
 
 /* A monster: a combatant with a connected stat block */
 .tracker-row.monster {
-    background: #35211d;
+    background: #3a2817;
     border-left-color: var(--monster-bar);
+}
+
+/* A monster that fights on the players' side (the Ally box in the Encounter Balance window) */
+.tracker-row.monster.ally {
+    background: #353216;
+    border-left-color: var(--ally-bar);
 }
 
 .tracker-row.selected {
@@ -948,8 +955,13 @@ button {
 }
 
 .tracker-row.selected.monster {
-    background: #40251b;
+    background: #472f18;
     border-left-color: var(--monster-bar);
+}
+
+.tracker-row.selected.monster.ally {
+    background: #45421c;
+    border-left-color: var(--ally-bar);
 }
 
 .tracker-row.selected.swapping {
@@ -1049,6 +1061,67 @@ input.row-ini {
     width: 15px;
     height: 15px;
     display: block;
+}
+
+/* The eye and, under it, the note button */
+.row-icons {
+    display: flex;
+    flex-direction: column;
+    gap: 2px;
+}
+
+.row-icons .visibility-btn {
+    height: 15px;
+    padding: 0;
+}
+
+.note-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    height: 13px;
+    padding: 0;
+    background: none;
+    color: var(--text-muted);
+    opacity: 0.55;
+}
+
+.note-btn svg {
+    width: 12px;
+    height: 12px;
+    display: block;
+}
+
+.note-btn.has-note,
+.note-btn:hover {
+    color: var(--gold-bright);
+    opacity: 1;
+}
+
+.note-btn .note-slash {
+    display: none;
+}
+
+.note-btn.note-off .note-slash {
+    display: inline;
+}
+
+/* The note line under the name */
+.tracker-row input.row-note {
+    grid-column: 2 / -1;
+    width: 100%;
+    min-width: 0;
+    height: 16px;
+    margin-top: -4px;
+    padding: 0 9px;
+    border: none;
+    border-radius: 3px;
+    background: transparent;
+    color: #d9c48c;
+    font-size: 0.7rem;
+    font-style: italic;
+    text-overflow: ellipsis;
+    cursor: text;
 }
 
 .remove-btn {
@@ -1195,8 +1268,8 @@ input.row-ini {
 
 .die-buttons {
     display: grid;
-    grid-template-columns: repeat(3, 1fr);
-    gap: 8px;
+    grid-template-columns: repeat(7, minmax(0, 1fr));
+    gap: 4px;
 }
 
 .die-btn {
@@ -1205,12 +1278,81 @@ input.row-ini {
     color: var(--text);
     font-family: var(--font-mono);
     font-weight: 700;
-    padding: 10px 6px;
+    font-size: 0.74rem;
+    padding: 7px 0;
 }
 
 .die-btn:hover {
     border-color: var(--gold);
     color: var(--gold-bright);
+}
+
+.dice-typed-row {
+    display: flex;
+    gap: 8px;
+    margin-top: 8px;
+}
+
+.dice-typed-input {
+    flex: 1;
+    min-width: 0;
+    font-family: var(--font-mono);
+}
+
+.dice-typed-input.input-error {
+    border-color: var(--danger);
+}
+
+.dice-panel.typed-active .dice-count-row,
+.dice-panel.typed-active .die-buttons,
+.dice-panel:not(.typed-active) .dice-typed-input:not(:placeholder-shown) {
+    opacity: 0.35;
+}
+
+.dice-result .die-dropped {
+    color: var(--text-muted);
+    text-decoration: line-through;
+}
+
+/* A field with a small symbol in front of what is typed (#, +, a shield or a sword). */
+.affix-field {
+    position: relative;
+    display: block;
+}
+
+.field-affix {
+    position: absolute;
+    left: 9px;
+    top: 0;
+    bottom: 0;
+    display: flex;
+    align-items: center;
+    color: var(--text-muted);
+    font-family: var(--font-mono);
+    font-size: 0.82rem;
+    pointer-events: none;
+}
+
+.field-affix svg {
+    width: 13px;
+    height: 13px;
+}
+
+.affix-field.has-affix input {
+    padding-left: 25px;
+}
+
+.field-plus {
+    display: none;
+    color: var(--text);
+}
+
+.affix-field.show-plus .field-plus {
+    display: flex;
+}
+
+.affix-field.show-plus input {
+    padding-left: calc(9px + 0.5rem);
 }
 
 .dice-result {
@@ -1286,10 +1428,19 @@ input.row-ini {
     margin-bottom: 10px;
 }
 
-.mob-inputs input {
+.mob-inputs .affix-field {
     flex: 1;
     min-width: 88px;
+}
+
+.mob-inputs input {
+    width: 100%;
     font-family: var(--font-mono);
+}
+
+.mob-inputs input::placeholder {
+    font-family: var(--font-body);
+    font-size: 0.72rem;
 }
 
 .mob-dmg-row {
@@ -2534,10 +2685,6 @@ details.condition-dropdown[open] > summary::before {
         gap: 4px;
     }
 
-    .die-buttons {
-        grid-template-columns: repeat(2, 1fr);
-    }
-
     .header-controls {
         gap: 12px;
     }
@@ -2606,7 +2753,7 @@ details.condition-dropdown[open] > summary::before {
     border-radius: 6px;
     color: var(--text);
     font-family: var(--font-mono);
-    font-weight: 700;
+    font-weight: 500;
     font-size: 0.8rem;
 }
 
@@ -2825,4 +2972,584 @@ details.condition-dropdown[open] > summary::before {
     display: flex;
     justify-content: flex-end;
     margin: 6px 0;
+}
+
+/* ===== ROLL BUTTONS ON TABLES =====
+   The small bar above every table that has a die in its header (see addTableRollers in dm-screen.js). */
+
+.table-roll-bar {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 6px;
+    margin: 8px 0 6px;
+}
+
+.table-roll-btn {
+    padding: 5px 10px;
+    font-size: 0.74rem;
+}
+
+.table-roll-bar .table-roll-select {
+    width: auto;
+    padding: 4px 6px;
+    font-size: 0.74rem;
+}
+
+input.table-roll-mod {
+    width: 52px;
+    padding: 4px;
+    font-family: var(--font-mono);
+    font-size: 0.78rem;
+    text-align: center;
+}
+
+.table-roll-result {
+    flex-basis: 100%;
+    background: var(--surface-2);
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    padding: 7px 10px;
+    font-size: 0.8rem;
+    line-height: 1.5;
+}
+
+.table-roll-result strong:first-child {
+    color: var(--gold-bright);
+    font-family: var(--font-mono);
+}
+
+.table-roll-result em {
+    color: var(--text-muted);
+}
+
+.humanoid-grid .table-roll-hit {
+    background: rgba(201, 162, 39, 0.22);
+}
+
+/* ===== WEATHER GENERATOR ===== */
+
+.weather-roller {
+    margin-bottom: 10px;
+}
+
+.weather-seasons {
+    display: grid;
+    grid-template-columns: repeat(4, 1fr);
+    gap: 6px;
+}
+
+.weather-season-btn {
+    padding: 7px 4px;
+    font-size: 0.8rem;
+}
+
+.weather-season-btn.active {
+    border-color: var(--gold);
+    color: var(--gold-bright);
+}
+
+.weather-options {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: 8px 14px;
+    margin-top: 8px;
+}
+
+.weather-modifier {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+    font-size: 0.8rem;
+    color: var(--text-muted);
+}
+
+.weather-roll-btn {
+    margin-left: auto;
+    padding: 7px 14px;
+}
+
+.weather-result {
+    font-family: inherit;
+    line-height: 1.6;
+}
+
+.weather-result-main {
+    font-size: 1.15rem;
+    font-weight: 700;
+}
+
+.weather-result-note {
+    font-size: 0.76rem;
+    color: var(--text-muted);
+}
+
+/* The lists of links in Generators > Others. */
+.generator-links {
+    columns: 240px 2;
+    column-gap: 22px;
+}
+
+.generator-links li {
+    break-inside: avoid;
+    margin-bottom: 3px;
+}
+
+/* ===== TIMERS ON THE IN-WORLD CLOCK (top bar, between Export and the clock) ===== */
+
+/* Takes exactly the space that is left over, and is never taller than the clock. */
+.timer-area {
+    position: relative;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    flex: 1 1 0;
+    min-width: 84px;
+    align-self: stretch;
+}
+
+.timer-area + .header-controls .time-control {
+    margin-left: 0;
+}
+
+.timer-add-btn {
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    gap: 5px;
+    flex-shrink: 0;
+    padding: 6px 10px;
+    font-size: 0.75rem;
+    white-space: nowrap;
+}
+
+.timer-add-btn.has-timers {
+    width: 24px;
+    height: 24px;
+    padding: 0;
+}
+
+.timer-add-btn svg {
+    width: 15px;
+    height: 15px;
+    display: block;
+}
+
+.timer-add-btn.has-timers .timer-add-word {
+    display: none;
+}
+
+.timer-list {
+    flex: 1 1 0;
+    min-width: 0;
+    max-height: 64px;
+    display: grid;
+    grid-template-columns: minmax(0, 1fr);
+    gap: 2px 6px;
+    overflow-y: auto;
+    scrollbar-width: none;
+}
+
+.timer-list.two-columns {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.timer-chip {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: 4px;
+    height: 20px;
+    padding: 0 3px;
+    background: none;
+    border: none;
+    border-radius: 3px;
+    color: var(--text);
+    font-family: var(--font-body);
+    font-size: 0.68rem;
+    font-weight: 600;
+    line-height: 15px;
+    text-align: left;
+    cursor: pointer;
+}
+
+.timer-chip:hover {
+    background: var(--surface-2);
+}
+
+.timer-chip:focus-visible {
+    outline-offset: -2px;
+}
+
+.timer-name {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.timer-source {
+    color: var(--text-muted);
+    font-weight: 400;
+}
+
+.timer-left {
+    font-family: var(--font-mono);
+    font-size: 0.64rem;
+    white-space: nowrap;
+    color: var(--gold-bright);
+}
+
+.timer-bar {
+    grid-column: 1 / -1;
+    height: 3px;
+    border-radius: 2px;
+    background: var(--border);
+    overflow: hidden;
+}
+
+.timer-bar > span {
+    display: block;
+    height: 100%;
+    background: var(--gold);
+}
+
+.timer-chip.ending .timer-bar > span {
+    background: #ff4136;
+}
+
+.timer-chip.ending .timer-left {
+    color: #ff6a5e;
+}
+
+.timer-form {
+    position: absolute;
+    top: 100%;
+    left: 0;
+    z-index: 1;
+    width: 270px;
+    display: flex;
+    flex-direction: column;
+    gap: 8px;
+    padding: 10px;
+    background: var(--surface);
+    border: 1px solid var(--gold);
+    border-radius: var(--radius);
+    box-shadow: 0 12px 32px rgba(0, 0, 0, 0.6);
+}
+
+.timer-form input[type="text"] {
+    width: 100%;
+}
+
+.timer-presets,
+.timer-length-row,
+.timer-form-buttons {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.timer-presets button {
+    flex: 1 1 auto;
+    padding: 4px 5px;
+    font-size: 0.7rem;
+    white-space: nowrap;
+}
+
+.timer-length-row {
+    font-size: 0.74rem;
+    color: var(--text-muted);
+}
+
+.timer-length-row > span:first-child {
+    flex: 1 1 auto;
+}
+
+.timer-length-row input[type="number"] {
+    width: 54px;
+    text-align: center;
+    font-family: var(--font-mono);
+    -moz-appearance: textfield;
+    appearance: textfield;
+}
+
+.timer-form-buttons button {
+    flex: 1 1 0;
+    padding: 6px 8px;
+    font-size: 0.75rem;
+}
+
+/* One small pop-up per ended timer, in the bottom right corner. */
+.timer-alerts {
+    position: fixed;
+    right: 14px;
+    bottom: 10px;
+    z-index: 46;
+    display: flex;
+    flex-direction: column;
+    align-items: flex-end;
+    gap: 6px;
+    max-height: 60vh;
+    overflow-y: auto;
+    scrollbar-width: thin;
+    scrollbar-color: var(--border) transparent;
+}
+
+.timer-alerts:empty {
+    display: none;
+}
+
+.timer-alert {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    width: 250px;
+    flex-shrink: 0;
+    padding: 6px 6px 6px 10px;
+    background: var(--surface);
+    border: 1px solid var(--border);
+    border-left: 3px solid #ff4136;
+    border-radius: 6px;
+    font-size: 0.76rem;
+    animation: timer-alert-fade 15s linear forwards;
+}
+
+/* 5 seconds fully visible, then 10 seconds of fading. */
+@keyframes timer-alert-fade {
+    0%, 33.33% {
+        opacity: 1;
+    }
+    100% {
+        opacity: 0;
+    }
+}
+
+.timer-alert-text {
+    flex: 1 1 0;
+    min-width: 0;
+    overflow-wrap: anywhere;
+}
+
+.timer-alert-info {
+    display: block;
+    font-size: 0.68rem;
+    color: var(--text-muted);
+}
+
+.timer-alert .btn-secondary,
+.timer-alert-clear {
+    padding: 3px 8px;
+    font-size: 0.68rem;
+    flex-shrink: 0;
+}
+
+.timer-alert-close {
+    padding: 2px 5px;
+    background: none;
+    border: none;
+    color: var(--text-muted);
+    font-size: 1rem;
+    line-height: 1;
+}
+
+.timer-alert-close:hover {
+    color: var(--gold-bright);
+}
+
+/* ===== SESSION NOTES (below Reference Information) ===== */
+
+/* The text field lies exactly on top of an invisible copy of its text (::after), and that copy sets the height.
+   Both must therefore have the same font, padding and line breaks. */
+.session-notes {
+    display: grid;
+    flex-shrink: 0;
+}
+
+.session-notes::after {
+    content: attr(data-text);
+    visibility: hidden;
+}
+
+.session-notes::after,
+.session-notes textarea {
+    grid-area: 1 / 1;
+    min-width: 0;
+    width: 100%;
+    min-height: 64px;
+    margin: 0;
+    padding: 8px 10px 30px;
+    border: none;
+    border-top: 1px solid var(--border);
+    border-radius: 0;
+    font-family: var(--font-body);
+    font-size: 0.85rem;
+    line-height: 1.45;
+    letter-spacing: normal;
+    white-space: pre-wrap;
+    overflow-wrap: break-word;
+}
+
+.session-notes textarea {
+    height: 100%;
+    background: transparent;
+    resize: none;
+    overflow: hidden;
+}
+
+.session-notes textarea::placeholder {
+    color: var(--text-muted);
+    opacity: 0.7;
+}
+
+.session-notes textarea:focus-visible {
+    outline: none;
+    border-top-color: var(--gold);
+}
+
+/* Room for two digits in the "Duration adventured" fields (the general padding of number fields cut off the second one). */
+input.duration-input {
+    padding-left: 2px;
+    padding-right: 2px;
+}
+
+/* ===== ENCOUNTER BALANCE ===== */
+
+.modal-box.balance-box {
+    width: 540px;
+    max-width: 100%;
+    max-height: calc(100vh - 32px);
+    display: flex;
+    flex-direction: column;
+    gap: 12px;
+    text-align: left;
+}
+
+.balance-top {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    gap: 12px;
+}
+
+.balance-top h2 {
+    margin: 0;
+    white-space: nowrap;
+}
+
+.balance-top select {
+    width: auto;
+    padding: 5px 8px;
+}
+
+.balance-party {
+    display: flex;
+    align-items: center;
+    gap: 8px;
+    font-size: 0.85rem;
+}
+
+.balance-box input[type="number"] {
+    width: 50px;
+    padding: 4px;
+    text-align: center;
+    appearance: textfield;
+    -moz-appearance: textfield;
+}
+
+.balance-box input[type="number"]::-webkit-inner-spin-button,
+.balance-box input[type="number"]::-webkit-outer-spin-button {
+    appearance: none;
+    margin: 0;
+}
+
+.balance-monsters {
+    min-height: 0;
+    overflow-y: auto;
+}
+
+.balance-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) 44px 122px 44px;
+    align-items: center;
+    justify-items: center;
+    gap: 0 10px;
+    padding: 3px 0;
+    font-size: 0.85rem;
+}
+
+.balance-row > :first-child {
+    justify-self: start;
+    max-width: 100%;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+}
+
+.balance-head {
+    font-size: 0.62rem;
+    letter-spacing: 0.05em;
+    text-transform: uppercase;
+    color: var(--text-muted);
+}
+
+.balance-count {
+    display: flex;
+    align-items: center;
+    gap: 5px;
+}
+
+.balance-row.is-ally > :first-child {
+    color: #c3cf6a;
+}
+
+.balance-over {
+    color: #ff6b5e;
+    font-weight: 700;
+}
+
+.balance-verdict {
+    display: flex;
+    align-items: baseline;
+    justify-content: space-between;
+    gap: 12px;
+    font-size: 0.82rem;
+}
+
+.balance-verdict strong {
+    font-size: 1.15rem;
+    color: var(--gold-bright);
+}
+
+.balance-bar {
+    position: relative;
+    height: 10px;
+    margin: 12px 0 24px;
+    border-radius: 5px;
+}
+
+.balance-bar i {
+    position: absolute;
+    top: -4px;
+    width: 3px;
+    height: 18px;
+    margin-left: -1.5px;
+    border-radius: 2px;
+    background: #fff;
+    box-shadow: 0 0 0 1px #000;
+}
+
+.balance-bar span {
+    position: absolute;
+    top: 13px;
+    transform: translateX(-50%);
+    font-size: 0.68rem;
+    text-align: center;
+    white-space: nowrap;
+    color: var(--text-muted);
+}
+
+.balance-others {
+    font-size: 0.76rem;
+    color: var(--text-muted);
 }

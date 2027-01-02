@@ -11,7 +11,8 @@
 
 // ---- STATE ----
 let combatants = [];        // list of { id, name, initiative, isHidden }
-let round = 1;               // current round number, controlled by the +/- buttons
+let round = 1;
+let balanceState = { players: null, level: null, rules: 'mcdm' }; // the Encounter Balance window: the party and the chosen rules               // current round number, controlled by the +/- buttons
 let idCounter = 0;           // used to give each combatant a unique id
 let selectedIds = new Set(); // id of the one selected combatant (never more than one)
 let swapMode = false;       // true after Swap was pressed: the next combatant clicked is the one to swap with
@@ -73,6 +74,10 @@ const CLOSED_EYE_SVG =
   '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">' +
   '<path d="M1 12s4-7 11-7 11 7 11 7-4 7-11 7-11-7-11-7z"/><circle cx="12" cy="12" r="3"/><line x1="2" y1="2" x2="22" y2="22"/></svg>';
 
+const NOTE_SVG =
+  '<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round">' +
+  '<path d="M4 3h16v12l-6 6H4z"/><path d="M14 21v-6h6M8 8h8M8 12h5"/><line class="note-slash" x1="2" y1="2" x2="22" y2="22"/></svg>';
+
 // ---- SAVE / LOAD (so refreshing the page doesn't lose your list) ----
 
 let savedMobState = null; // mob attack calculator values restored from storage, applied once on page load
@@ -97,8 +102,9 @@ function save() {
 
   localStorage.setItem(
     STORAGE_KEY,
-    JSON.stringify({ combatants, round, mob, time: timeState, date: dateState, players: playerProfiles })
+    JSON.stringify({ combatants, round, mob, time: timeState, date: dateState, players: playerProfiles, balance: balanceState })
   );
+  syncTimers(); // the clock may have changed
 }
 
 function load() {
@@ -111,6 +117,7 @@ function load() {
       round = typeof data.round === 'number' ? data.round : 1;
       savedMobState = data.mob || null;
       playerProfiles = data.players && typeof data.players === 'object' ? data.players : {};
+      balanceState = readBalanceState(data.balance);
       if (data.time) {
         timeState = {
           startTime: typeof data.time.startTime === 'string' ? data.time.startTime : '8:00 AM',
@@ -213,7 +220,7 @@ function render() {
     const showDown = i < sorted.length - 1 && sorted[i + 1].initiative === c.initiative;
 
     const li = document.createElement('li');
-    li.className = 'tracker-row' + (selectedIds.has(c.id) ? ' selected' + (swapMode ? ' swapping' : '') : '') + (c.isHidden ? ' row-hidden' : '') + (combatantHasStatBlock(c) ? ' monster' : '');
+    li.className = 'tracker-row' + (selectedIds.has(c.id) ? ' selected' + (swapMode ? ' swapping' : '') : '') + (c.isHidden ? ' row-hidden' : '') + (combatantHasStatBlock(c) ? ' monster' : '') + (isAlly(c) ? ' ally' : '');
     li.dataset.id = c.id;
     li.innerHTML = `
       <input class="row-ini" type="number" value="${escapeHtml(c.initiative)}" data-id="${c.id}" />
@@ -228,11 +235,15 @@ function render() {
         ${showUp ? `<button class="tie-btn tie-up" data-id="${c.id}" aria-label="Move up">▲</button>` : ''}
         ${showDown ? `<button class="tie-btn tie-down" data-id="${c.id}" aria-label="Move down">▼</button>` : ''}
       </div>
-      <button class="visibility-btn" data-id="${c.id}" aria-label="${c.isHidden ? 'Show' : 'Hide'} ${escapeHtml(c.name)}">
-        ${c.isHidden ? CLOSED_EYE_SVG : OPEN_EYE_SVG}
-      </button>
+      <div class="row-icons">
+        <button class="visibility-btn" data-id="${c.id}" aria-label="${c.isHidden ? 'Show' : 'Hide'} ${escapeHtml(c.name)}">
+          ${c.isHidden ? CLOSED_EYE_SVG : OPEN_EYE_SVG}
+        </button>
+        <button class="note-btn" type="button" data-id="${c.id}">${NOTE_SVG}</button>
+      </div>
       <button class="remove-btn" aria-label="Remove ${escapeHtml(c.name)}" data-id="${c.id}">×</button>
     `;
+    syncRowNote(li, c);
     list.appendChild(li);
   });
 
@@ -246,11 +257,84 @@ function render() {
   updateScrollNav();
 }
 
+// ---- NOTES IN THE TURN ORDER ----
+// A combatant's note is one line under its name. It is kept in combatant.note, so it is saved with the page,
+// with Undo and with saved encounters. combatant.noteHidden is true while the note button has hidden it.
+
+// Shows or removes the note line of one row and updates its note button, without rebuilding the row.
+// "editing" shows an empty line, ready to type in.
+function syncRowNote(row, c, editing) {
+  const note = c.note || '';
+  const button = row.querySelector('.note-btn');
+  button.classList.toggle('has-note', note !== '');
+  button.classList.toggle('note-off', note !== '' && !!c.noteHidden);
+  const label = note === '' ? 'Add a note' : c.noteHidden ? 'Show note' : 'Hide note';
+  button.title = label;
+  button.setAttribute('aria-label', label + ': ' + c.name);
+
+  let field = row.querySelector('.row-note');
+  if (!editing && (note === '' || c.noteHidden)) {
+    if (field) field.remove();
+    return;
+  }
+  if (!field) {
+    field = document.createElement('input');
+    field.type = 'text';
+    field.className = 'row-note';
+    field.dataset.id = c.id;
+    field.placeholder = 'Note';
+    field.autocomplete = 'off';
+    row.appendChild(field);
+  }
+  field.value = note;
+  field.title = note;
+  field.setAttribute('aria-label', 'Note: ' + c.name);
+}
+
+// The note button: hides or shows the note. Without a note, it opens an empty line to type one in.
+function handleNoteButton(button) {
+  const row = button.closest('.tracker-row');
+  const openField = row.querySelector('.row-note');
+  if (openField && openField === document.activeElement) {
+    const hadText = openField.value.trim() !== '';
+    openField.blur(); // saves what was typed (an empty line closes)
+    if (!hadText) return;
+  }
+  const combatant = combatants.find((c) => c.id === button.dataset.id);
+  if (!combatant) return;
+  if (!combatant.note) {
+    syncRowNote(row, combatant, true);
+    row.querySelector('.row-note').focus();
+    return;
+  }
+  combatant.noteHidden = !combatant.noteHidden;
+  syncRowNote(row, combatant);
+  save();
+  updateScrollNav();
+}
+
+function commitNoteEdit(field) {
+  const combatant = combatants.find((c) => c.id === field.dataset.id);
+  const row = field.closest('.tracker-row');
+  if (!combatant || !row) return;
+  const note = field.value.trim();
+  if (note !== (combatant.note || '')) {
+    pushUndoSnapshot();
+    combatant.note = note;
+    combatant.noteHidden = false;
+    save();
+  }
+  syncRowNote(row, combatant);
+  updateScrollNav();
+}
+
 // Updates which turn-order rows are colored as monsters (a monster = a combatant with a connected stat block)
 // without rebuilding the rows. Used when the imported stat blocks finish loading or are deleted.
 function refreshMonsterRows() {
   document.querySelectorAll('#trackerList .tracker-row').forEach((row) => {
-    row.classList.toggle('monster', combatantHasStatBlock(combatants.find((c) => c.id === row.dataset.id)));
+    const combatant = combatants.find((c) => c.id === row.dataset.id);
+    row.classList.toggle('monster', combatantHasStatBlock(combatant));
+    row.classList.toggle('ally', isAlly(combatant));
   });
 }
 
@@ -1367,10 +1451,137 @@ function renderDiceResult(sides, rolls) {
 
   let html = `<strong>${sum}</strong> [${rollsHtml}]`;
   if (hasModifier) {
-    html += ` + ${modifier} = <strong>${total}</strong>`;
+    html += `${formatRollModifier(modifier)} = <strong>${total}</strong>`;
   }
 
   document.getElementById('diceResult').innerHTML = html;
+}
+
+// ---- TYPED ROLLS (the text field in the dice roller) ----
+
+const TYPED_ROLL_MAX_DICE = 500;
+
+// Reads a typed roll such as "2d6+3", "d20 - 1", "2d6 + 1d4 + 2", "4d6kh3" (keep the highest 3), "2d20kl1"
+// (keep the lowest 1), "4d6dl1" (drop the lowest 1), "d%" or "d20+5 adv" / "d20+5 dis".
+// Returns a list of parts, or null if any of it can't be read.
+function parseTypedRoll(raw) {
+  let text = String(raw).toLowerCase().replace(/[\u2212\u2013\u2014]/g, '-').trim();
+  let mode = '';
+  const modeMatch = /\s*\b(adv|advantage|dis|disadv|disadvantage)$/.exec(text);
+  if (modeMatch) {
+    mode = modeMatch[1].charAt(0) === 'a' ? 'kh' : 'kl';
+    text = text.slice(0, modeMatch.index);
+  }
+
+  const parts = [];
+  const re = /\s*([+-])?\s*(?:(\d*)\s*d\s*(\d+|%)(?:\s*(kh|kl|dh|dl|k)\s*(\d*))?|(\d+))\s*/y;
+  let diceTotal = 0;
+  let modeUsed = false;
+  while (re.lastIndex < text.length) {
+    const first = parts.length === 0;
+    const m = re.exec(text);
+    if (!m || (!first && !m[1])) return null;
+    const sign = m[1] === '-' ? -1 : 1;
+    if (m[6] !== undefined) {
+      parts.push({ sign: sign, flat: parseInt(m[6], 10) });
+      continue;
+    }
+    let count = m[2] === '' ? 1 : parseInt(m[2], 10);
+    const sides = m[3] === '%' ? 100 : parseInt(m[3], 10);
+    let keep = m[4] === 'k' ? 'kh' : m[4] || '';
+    let keepN = m[4] ? (m[5] ? parseInt(m[5], 10) : 1) : 0;
+    if (mode && !modeUsed && !keep && count === 1 && sides === 20) {
+      count = 2;
+      keep = mode;
+      keepN = 1;
+      modeUsed = true;
+    }
+    diceTotal += count;
+    if (count < 1 || sides < 1 || sides > 1000000 || diceTotal > TYPED_ROLL_MAX_DICE || keepN > count) return null;
+    parts.push({ sign: sign, count: count, sides: sides, keep: keep, keepN: keepN });
+  }
+  if (diceTotal === 0 || (mode && !modeUsed)) return null;
+  return parts;
+}
+
+// Which dice of one part count: an array of true / false, in the order they were rolled.
+function keptDice(rolls, keep, keepN) {
+  if (!keep) return rolls.map(() => true);
+  const order = rolls.map((value, index) => index).sort((a, b) => rolls[a] - rolls[b] || a - b); // lowest first
+  let chosen;
+  if (keep === 'kh') chosen = order.slice(rolls.length - keepN);
+  else if (keep === 'kl') chosen = order.slice(0, keepN);
+  else if (keep === 'dh') chosen = order.slice(0, rolls.length - keepN);
+  else chosen = order.slice(keepN);
+  return rolls.map((value, index) => chosen.includes(index));
+}
+
+// Only one half of the dice roller is in use at a time: the typed roll, or the count, modifier and dice
+// buttons. The half that isn't used is dimmed, so it is clear which numbers count.
+function setTypedRollActive(active) {
+  const hasText = document.getElementById('diceTypedInput').value.trim() !== '';
+  document.querySelector('.dice-panel').classList.toggle('typed-active', active && hasText);
+}
+
+function rollTypedDice() {
+  setTypedRollActive(true);
+  const input = document.getElementById('diceTypedInput');
+  const resultEl = document.getElementById('diceResult');
+  if (!input.value.trim()) return;
+  const parts = parseTypedRoll(input.value);
+  input.classList.toggle('input-error', !parts);
+  if (!parts) {
+    resultEl.innerHTML = 'Can\'t read that roll';
+    return;
+  }
+
+  let total = 0;
+  let html = '';
+  parts.forEach((part, index) => {
+    if (index > 0 || part.sign < 0) html += part.sign < 0 ? ' - ' : ' + ';
+    if (part.flat !== undefined) {
+      total += part.sign * part.flat;
+      html += part.flat;
+      return;
+    }
+    const rolls = rollDice(part.sides, part.count);
+    const kept = keptDice(rolls, part.keep, part.keepN);
+    const sum = rolls.reduce((acc, r, i) => acc + (kept[i] ? r : 0), 0);
+    total += part.sign * sum;
+    const rollsHtml = rolls
+      .map((r, i) => {
+        const cls = !kept[i] ? 'die-dropped' : r === part.sides ? 'die-max' : r === 1 ? 'die-min' : '';
+        return `<span class="${cls}">${r}</span>`;
+      })
+      .join(', ');
+    html += `${sum} [${rollsHtml}]`;
+  });
+
+  latestRollTotal = total;
+  resultEl.innerHTML = `<strong>${total}</strong> = ${html}`;
+}
+
+// ---- PLUS SIGN IN THE MODIFIER FIELDS ----
+// A number of 0 or more gets a "+" in front of it. The "+" is drawn beside the number, so the field still
+// holds a plain number.
+
+function syncPlusSign(input) {
+  input.parentElement.classList.toggle('show-plus', input.value !== '' && input.value.charAt(0) !== '-');
+}
+
+// A typed or pasted "+" would make a number field unreadable, so only the number after it goes in.
+function setUpSignedField(input) {
+  input.addEventListener('beforeinput', (e) => {
+    const pasted = e.data || (e.dataTransfer ? e.dataTransfer.getData('text/plain') : '');
+    if (!pasted || pasted.indexOf('+') === -1) return;
+    e.preventDefault();
+    const number = pasted.replace(/[+\s]/g, '');
+    if (number === '' || isNaN(Number(number))) return;
+    input.value = number;
+    input.dispatchEvent(new Event('input', { bubbles: true }));
+  });
+  ['input', 'change'].forEach((type) => input.addEventListener(type, () => syncPlusSign(input)));
+  syncPlusSign(input);
 }
 
 // Resets the dice roller back to its starting state, after
@@ -1381,6 +1592,10 @@ async function clearDiceRoller() {
   if (!confirmed) return;
   document.getElementById('diceCountInput').value = 1;
   document.getElementById('modifierInput').value = '';
+  syncPlusSign(document.getElementById('modifierInput'));
+  document.getElementById('diceTypedInput').value = '';
+  document.getElementById('diceTypedInput').classList.remove('input-error');
+  setTypedRollActive(false);
   document.getElementById('diceResult').innerHTML = '';
 }
 
@@ -1822,6 +2037,7 @@ async function clearMobCalculator() {
   if (!confirmed) return;
   document.getElementById('mobAttacksInput').value = '';
   document.getElementById('mobBonusInput').value = '';
+  syncPlusSign(document.getElementById('mobBonusInput'));
   document.getElementById('mobACInput').value = '';
   document.getElementById('mobDmgInput').value = '';
   document.getElementById('mobAdvCheck').checked = false;
@@ -2071,6 +2287,7 @@ function renderDataDrivenReferenceSections() {
     if (itemsList) itemsList.insertAdjacentHTML('beforeend', renderDataEntryHtml(MAGIC_ITEMS_DATA));
   }
   if (typeof MONSTERS_DATA !== 'undefined') renderDataSection(MONSTERS_DATA, 'monstersContainer');
+  if (typeof GENERATORS_DATA !== 'undefined') renderDataSection(GENERATORS_DATA, 'generatorsContainer');
   renderImportedLibrary();
   applyDefaultOpenState();
 }
@@ -2086,7 +2303,16 @@ function renderDataDrivenReferenceSections() {
 // flashes it gold so it's easy to spot. It also records where you
 // jumped FROM, so the "Back" button in the Reference pane's header can
 // retrace the whole chain of links one step at a time.
-function openAndFlashTarget(target) {
+// "place" (optional) names a spot inside the target to scroll to instead of the target as a whole: the Nth table with a
+// roll button, or the element with a certain id (see "Others" in generators-data.js).
+function findReferencePlace(target, place) {
+  if (!place) return null;
+  if (place.focusId) return document.getElementById(place.focusId);
+  const bars = Array.from(target.querySelectorAll('.table-roll-bar')).filter((bar) => bar.closest('details') === target);
+  return bars[place.table - 1] || null;
+}
+
+function openAndFlashTarget(target, place) {
   // Open the target itself (if it's a dropdown/entry) plus every
   // <details> ancestor it's nested inside, top-down. Also un-hide it
   // from the search filter (if one is active) so a followed link
@@ -2114,14 +2340,15 @@ function openAndFlashTarget(target) {
   // Give the browser a moment to lay out the newly opened content
   // before scrolling, so it lands in the right place.
   requestAnimationFrame(() => {
-    scrollTargetToCenter(target);
-    target.classList.add('reference-flash');
-    setTimeout(() => target.classList.remove('reference-flash'), 1500);
+    const spot = findReferencePlace(target, place) || target;
+    scrollTargetToCenter(spot);
+    spot.classList.add('reference-flash');
+    setTimeout(() => spot.classList.remove('reference-flash'), 1500);
     updateScrollNav();
   });
 }
 
-function openReference(targetId, sourceId) {
+function openReference(targetId, sourceId, place) {
   const target = document.getElementById(targetId);
   if (!target) return;
 
@@ -2129,11 +2356,11 @@ function openReference(targetId, sourceId) {
   // pane's stat block) has no source dropdown to return to, so remember
   // which part of the Reference pane was on screen instead.
   const anchor = sourceId ? null : captureReferenceLocation();
-  referenceBackStack.push({ scrollY: getReferenceScrollTop(), targetId: sourceId || null, anchor: anchor, destinationId: targetId });
+  referenceBackStack.push({ scrollY: getReferenceScrollTop(), targetId: sourceId || null, anchor: anchor, destinationId: targetId, place: place || null });
   referenceForwardStack = []; // a new link starts a new chain, so there is nothing to go forward to any more
   updateBackButtonVisibility();
 
-  openAndFlashTarget(target);
+  openAndFlashTarget(target, place);
 }
 
 // ---- REFERENCE "BACK" BUTTON ----
@@ -2189,7 +2416,7 @@ function goForwardReference() {
   referenceBackStack.push(entry);
   updateBackButtonVisibility();
   const target = document.getElementById(entry.destinationId);
-  if (target) openAndFlashTarget(target);
+  if (target) openAndFlashTarget(target, entry.place);
 }
 
 function clearBackChain() {
@@ -2429,7 +2656,8 @@ function collectOwnReferenceText(el) {
       child.nodeType === Node.ELEMENT_NODE &&
       child.tagName !== 'DETAILS' &&
       !child.classList.contains('dropdown-search-row') &&
-      !child.classList.contains('add-to-combat-row')
+      !child.classList.contains('add-to-combat-row') &&
+      !child.classList.contains('table-roll-bar')
     ) {
       text += collectOwnReferenceText(child);
     }
@@ -2505,7 +2733,8 @@ function highlightMatchesWithin(rootEl, terms, wholeWord) {
         if (
           node.classList.contains('search-hidden') ||
           node.classList.contains('dropdown-search-row') ||
-          node.classList.contains('add-to-combat-row')
+          node.classList.contains('add-to-combat-row') ||
+          node.classList.contains('table-roll-bar')
         ) {
           return NodeFilter.FILTER_REJECT;
         }
@@ -3139,6 +3368,326 @@ async function handleCounterReset(button) {
   save();
 }
 
+// ---- ENCOUNTER BALANCE (the yellow button under the turn order) ----
+// A window that compares the monsters in the turn order with the party. A combatant stands for one TYPE of monster, so
+// each combatant remembers how many of it there are (combatant.count; not there = 1) and whether it fights on the
+// players' side (combatant.ally). Both are part of the combatant, so Undo, saved encounters, export and import keep
+// them. Allies are left out of the sum.
+
+const BALANCE_CR_XP = {
+  0: 10, 0.125: 25, 0.25: 50, 0.5: 100, 1: 200, 2: 450, 3: 700, 4: 1100, 5: 1800, 6: 2300, 7: 2900, 8: 3900, 9: 5000, 10: 5900,
+  11: 7200, 12: 8400, 13: 10000, 14: 11500, 15: 13000, 16: 15000, 17: 18000, 18: 20000, 19: 22000, 20: 25000, 21: 33000,
+  22: 41000, 23: 50000, 24: 62000, 25: 75000, 26: 90000, 27: 105000, 28: 120000, 29: 135000, 30: 155000
+};
+
+// perPlayer: one line per level (1 to 20), with the budget of ONE player for each difficulty.
+const BALANCE_RULES = {
+  mcdm: {
+    label: 'Flee, Mortals!',
+    unit: 'CR',
+    names: ['Easy', 'Standard', 'Hard'],
+    perPlayer: [
+      [0.125, 0.125, 0.25], [0.125, 0.25, 0.5], [0.25, 0.5, 0.75], [0.5, 0.75, 1], [1, 1.5, 2.5],
+      [1.5, 2, 3], [2, 2.5, 3.5], [2.5, 3, 4], [3, 3.5, 4.5], [3.5, 4, 5],
+      [4, 4.5, 5.5], [4.5, 5, 6], [5, 5.5, 6.5], [5.5, 6, 7], [6, 6.5, 7.5],
+      [6.5, 7, 8], [7, 7.5, 8.5], [7.5, 8, 9], [8, 8.5, 9.5], [8.5, 9, 10]
+    ],
+    highestCr: [1, 3, 4, 6, 8, 9, 10, 12, 13, 15, 16, 17, 19, 20, 22, 24, 25, 26, 28, 30]
+  },
+  dnd2024: {
+    label: 'D&D 2024',
+    unit: 'XP',
+    names: ['Low', 'Moderate', 'High'],
+    perPlayer: [
+      [50, 75, 100], [100, 150, 200], [150, 225, 400], [250, 375, 500], [500, 750, 1100],
+      [600, 1000, 1400], [750, 1300, 1700], [1000, 1700, 2100], [1300, 2000, 2600], [1600, 2300, 3100],
+      [1900, 2900, 4100], [2200, 3700, 4700], [2600, 4200, 5400], [2900, 4900, 6200], [3300, 5400, 7800],
+      [3800, 6100, 9800], [4500, 7200, 11700], [5000, 8700, 14200], [5500, 10700, 17200], [6400, 13200, 22000]
+    ]
+  },
+  dnd2014: {
+    label: 'D&D 2014',
+    unit: 'adjusted XP',
+    names: ['Easy', 'Medium', 'Hard', 'Deadly'],
+    perPlayer: [
+      [25, 50, 75, 100], [50, 100, 150, 200], [75, 150, 225, 400], [125, 250, 375, 500], [250, 500, 750, 1100],
+      [300, 600, 900, 1400], [350, 750, 1100, 1700], [450, 900, 1400, 2100], [550, 1100, 1600, 2400], [600, 1200, 1900, 2800],
+      [800, 1600, 2400, 3600], [1000, 2000, 3000, 4500], [1100, 2200, 3400, 5100], [1250, 2500, 3800, 5700], [1400, 2800, 4300, 6400],
+      [1600, 3200, 4800, 7200], [2000, 3900, 5900, 8800], [2100, 4200, 6300, 9500], [2400, 4900, 7300, 10900], [2800, 5700, 8500, 12700]
+    ]
+  }
+};
+
+const BALANCE_COLORS = ['#55703f', '#8f8a35', '#b9862c', '#b3552c', '#8f2a2a'];
+
+let balanceUndoTaken = false; // one Undo step covers everything changed while the window was open
+
+// How many of this monster there are.
+function getMonsterCount(combatant) {
+  const count = combatant ? combatant.count : 1;
+  return typeof count === 'number' && count >= 1 ? Math.floor(count) : 1;
+}
+
+// A combatant with a stat block that fights on the players' side.
+function isAlly(combatant) {
+  return !!(combatant && combatant.ally === true && combatantHasStatBlock(combatant));
+}
+
+function readBalanceNumber(value, max) {
+  const n = Math.floor(Number(value));
+  return value !== '' && value !== null && n >= 1 ? Math.min(n, max) : null;
+}
+
+function readBalanceState(saved) {
+  const data = saved && typeof saved === 'object' ? saved : {};
+  return {
+    players: readBalanceNumber(data.players === undefined ? null : data.players, 20),
+    level: readBalanceNumber(data.level === undefined ? null : data.level, 20),
+    rules: BALANCE_RULES.hasOwnProperty(data.rules) ? data.rules : 'mcdm'
+  };
+}
+
+// The CR and XP of a combatant's stat block: { text: '1/4', cr: 0.25, xp: 50 }, or null if it has no CR.
+function getCombatantCr(combatant) {
+  const line = /<strong>(?:CR|Challenge)<\/strong>([\s\S]*?)<\/p>/.exec(lazyEntryHtml.get(combatant.statBlockId) || '');
+  if (!line) return null;
+  const text = line[1].replace(/<[^>]*>/g, '').replace('\u215b', '1/8').replace('\u00bc', '1/4').replace('\u00bd', '1/2');
+  const crMatch = /^[\s:]*(\d+)(?:\s*\/\s*(\d+)|(\.\d+))?/.exec(text);
+  if (!crMatch) return null;
+  const cr = crMatch[2] ? Number(crMatch[1]) / Number(crMatch[2]) : Number(crMatch[1] + (crMatch[3] || ''));
+  const xpMatch = /XP\s*([\d,]+)/.exec(text) || /([\d,]+)\s*XP/.exec(text);
+  const xp = xpMatch ? parseInt(xpMatch[1].replace(/,/g, ''), 10) : BALANCE_CR_XP[cr] || 0;
+  const fractions = { 0.125: '1/8', 0.25: '1/4', 0.5: '1/2' };
+  return { text: fractions[cr] || String(cr), cr: cr, xp: xp };
+}
+
+// 2014 only: the XP is multiplied by how many monsters there are, and a small or large party moves one step.
+function getBalanceMultiplier(monsterCount, players) {
+  const steps = [0.5, 1, 1.5, 2, 2.5, 3, 4, 5];
+  let step = monsterCount <= 1 ? 1 : monsterCount === 2 ? 2 : monsterCount <= 6 ? 3 : monsterCount <= 10 ? 4 : monsterCount <= 14 ? 5 : 6;
+  if (players < 3) step += 1;
+  else if (players > 5) step -= 1;
+  return steps[step];
+}
+
+// foes = [{ cr, xp, count }]. Returns { spent, limits, verdict, step }; step 0 = under the lowest difficulty.
+function computeBalance(rulesKey, players, level, foes) {
+  const rules = BALANCE_RULES[rulesKey];
+  const limits = rules.perPlayer[level - 1].map((n) => n * players);
+  const sum = (field) => foes.reduce((total, foe) => total + foe[field] * foe.count, 0);
+  let spent = sum(rulesKey === 'mcdm' ? 'cr' : 'xp');
+  if (rulesKey === 'dnd2014') spent = Math.floor(spent * getBalanceMultiplier(foes.reduce((total, foe) => total + foe.count, 0), players));
+
+  let step = 0;
+  limits.forEach((limit, i) => {
+    if (spent >= limit) step = i + 1;
+  });
+  let verdict = step === 0 ? 'Below ' + rules.names[0] : rules.names[step - 1];
+  // Flee, Mortals! and 2024 have no name for what lies far above their highest difficulty.
+  const top = limits[limits.length - 1];
+  const farAbove = rulesKey === 'mcdm' ? top + (top - limits[limits.length - 2]) / 2 : rulesKey === 'dnd2024' ? top * 1.5 : Infinity;
+  if (spent >= farAbove) verdict = 'Beyond ' + rules.names[rules.names.length - 1];
+  return { spent: spent, limits: limits, verdict: verdict, step: step };
+}
+
+function formatBalanceNumber(n) {
+  return (Math.round(n * 1000) / 1000).toLocaleString('en-US', { maximumFractionDigits: 3 });
+}
+
+function getBalanceCombatants() {
+  return sortedCombatants().filter(combatantHasStatBlock);
+}
+
+function renderBalanceMonsters() {
+  const box = document.getElementById('balanceMonsters');
+  const list = getBalanceCombatants();
+  if (list.length === 0) {
+    box.innerHTML = '<p class="saved-empty">There are no monsters in the turn order.</p>';
+    return;
+  }
+  box.innerHTML =
+    '<div class="balance-row balance-head"><span>Monster</span><span>CR</span><span>Number</span><span>Ally</span></div>' +
+    list
+      .map((c) => {
+        const cr = getCombatantCr(c);
+        const name = escapeHtml(c.name);
+        return (
+          '<div class="balance-row' + (isAlly(c) ? ' is-ally' : '') + '" data-id="' + escapeHtml(c.id) + '">' +
+          '<span title="' + name + '">' + name + '</span>' +
+          '<span class="balance-cr">' + (cr ? cr.text : '\u2013') + '</span>' +
+          '<span class="balance-count">' +
+          '<button type="button" class="round-btn" data-step="-1" aria-label="One ' + name + ' fewer">\u2212</button>' +
+          '<input type="number" min="1" max="999" value="' + getMonsterCount(c) + '" aria-label="Number of ' + name + '" />' +
+          '<button type="button" class="round-btn" data-step="1" aria-label="One ' + name + ' more">+</button></span>' +
+          '<input type="checkbox" class="balance-ally"' + (c.ally === true ? ' checked' : '') + ' aria-label="' + name + ' is an ally" />' +
+          '</div>'
+        );
+      })
+      .join('');
+}
+
+function renderBalanceResult() {
+  const result = document.getElementById('balanceResult');
+  const players = balanceState.players;
+  const level = balanceState.level;
+  const highest = level && balanceState.rules === 'mcdm' ? BALANCE_RULES.mcdm.highestCr[level - 1] : null;
+
+  const foes = [];
+  let tooStrong = false;
+  getBalanceCombatants().forEach((c) => {
+    const cr = getCombatantCr(c);
+    const over = !!(cr && highest !== null && !isAlly(c) && cr.cr > highest);
+    if (over) tooStrong = true;
+    const row = Array.from(document.querySelectorAll('#balanceMonsters .balance-row[data-id]')).find((el) => el.dataset.id === c.id);
+    if (row) row.querySelector('.balance-cr').classList.toggle('balance-over', over);
+    if (cr && !isAlly(c)) foes.push({ cr: cr.cr, xp: cr.xp, count: getMonsterCount(c) });
+  });
+
+  if (!players || !level || foes.length === 0) {
+    result.innerHTML = '';
+    return;
+  }
+
+  const rules = BALANCE_RULES[balanceState.rules];
+  const main = computeBalance(balanceState.rules, players, level, foes);
+
+  // The bar: each difficulty starts at its own mark, and the white line is this encounter.
+  const end = Math.max(main.limits[main.limits.length - 1] * 1.25, main.spent * 1.05);
+  const at = (n) => Math.round((n / end) * 1000) / 10;
+  const marks = [0].concat(main.limits);
+  const colors = BALANCE_COLORS.slice(0, main.limits.length).concat(BALANCE_COLORS[4]);
+  const stripes = marks.map((mark, i) => colors[i] + ' ' + at(mark) + '% ' + (i + 1 < marks.length ? at(marks[i + 1]) : 100) + '%');
+  const labels = [];
+  main.limits.forEach((limit, i) => {
+    // Two marks that (almost) coincide share one label, so the texts never cover each other.
+    const last = labels[labels.length - 1];
+    if (last && at(limit) - last.at < 13) last.text += '<br>' + rules.names[i] + ' ' + formatBalanceNumber(limit);
+    else labels.push({ at: at(limit), text: rules.names[i] + ' ' + formatBalanceNumber(limit) });
+  });
+
+  const others = Object.keys(BALANCE_RULES)
+    .filter((key) => key !== balanceState.rules)
+    .map((key) => {
+      const other = computeBalance(key, players, level, foes);
+      return escapeHtml(BALANCE_RULES[key].label) + ': ' + other.verdict + ' (' + formatBalanceNumber(other.spent) + ' ' + BALANCE_RULES[key].unit + ')';
+    });
+
+  const tallest = labels.reduce((most, label) => Math.max(most, label.text.split('<br>').length), 1);
+  result.innerHTML =
+    '<div class="balance-verdict"><strong>' + main.verdict + '</strong><span>' + formatBalanceNumber(main.spent) + ' ' + rules.unit +
+    (highest !== null ? ' \u00b7 <span class="' + (tooStrong ? 'balance-over' : '') + '">highest CR for one monster: ' + highest + '</span>' : '') +
+    '</span></div>' +
+    '<div class="balance-bar" style="background: linear-gradient(90deg, ' + stripes.join(', ') + '); margin-bottom: ' + (10 + tallest * 14) + 'px">' +
+    '<i style="left: ' + at(main.spent) + '%"></i>' +
+    labels.map((label) => '<span style="left: ' + label.at + '%">' + label.text + '</span>').join('') +
+    '</div>' +
+    '<div class="balance-others">' + others.join(' \u00b7 ') + '</div>';
+}
+
+function openEncounterBalance() {
+  balanceUndoTaken = false;
+  document.getElementById('balanceRules').value = balanceState.rules;
+  document.getElementById('balancePlayers').value = balanceState.players || '';
+  document.getElementById('balanceLevel').value = balanceState.level || '';
+  renderBalanceMonsters();
+  renderBalanceResult();
+  document.getElementById('balanceOverlay').classList.remove('hidden');
+  const first = document.getElementById(balanceState.players ? 'balanceCloseBtn' : 'balancePlayers');
+  first.focus();
+}
+
+function closeEncounterBalance() {
+  document.getElementById('balanceOverlay').classList.add('hidden');
+  document.getElementById('balanceBtn').focus();
+}
+
+// Changes one combatant from the window. change() returns nothing; it edits the combatant it is given.
+function changeBalanceCombatant(id, change) {
+  const combatant = combatants.find((c) => c.id === id);
+  if (!combatant) return null;
+  if (!balanceUndoTaken) {
+    pushUndoSnapshot();
+    balanceUndoTaken = true;
+  }
+  change(combatant);
+  save();
+  return combatant;
+}
+
+function setMonsterCount(id, count) {
+  const value = Math.min(999, Math.max(1, Math.floor(count) || 1));
+  const current = combatants.find((c) => c.id === id);
+  if (!current || getMonsterCount(current) === value) return value;
+  changeBalanceCombatant(id, (c) => {
+    if (value === 1) delete c.count;
+    else c.count = value;
+  });
+  renderBalanceResult();
+  return value;
+}
+
+function setupEncounterBalance() {
+  const overlay = document.getElementById('balanceOverlay');
+  const button = document.getElementById('balanceBtn');
+  const monsters = document.getElementById('balanceMonsters');
+  if (!overlay || !button || !monsters) return;
+
+  button.addEventListener('click', openEncounterBalance);
+  document.getElementById('balanceCloseBtn').addEventListener('click', closeEncounterBalance);
+  overlay.addEventListener('mousedown', (e) => {
+    if (e.target === overlay) closeEncounterBalance();
+  });
+  overlay.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeEncounterBalance();
+  });
+  // Clicking a number selects it, so typing replaces it.
+  overlay.addEventListener('focusin', (e) => {
+    if (e.target.type === 'number') setTimeout(() => e.target.select(), 0);
+  });
+
+  document.getElementById('balanceRules').addEventListener('change', (e) => {
+    balanceState.rules = e.target.value;
+    save();
+    renderBalanceResult();
+  });
+  [['balancePlayers', 'players'], ['balanceLevel', 'level']].forEach(([id, field]) => {
+    const input = document.getElementById(id);
+    input.addEventListener('input', () => {
+      balanceState[field] = readBalanceNumber(input.value, 20);
+      save();
+      renderBalanceResult();
+    });
+    input.addEventListener('change', () => {
+      input.value = balanceState[field] || '';
+    });
+  });
+
+  monsters.addEventListener('click', (e) => {
+    const stepBtn = e.target.closest('[data-step]');
+    if (!stepBtn) return;
+    const input = stepBtn.parentElement.querySelector('input');
+    input.value = setMonsterCount(stepBtn.closest('.balance-row').dataset.id, Number(input.value) + Number(stepBtn.dataset.step));
+  });
+  monsters.addEventListener('input', (e) => {
+    if (e.target.type === 'number' && e.target.value !== '') setMonsterCount(e.target.closest('.balance-row').dataset.id, Number(e.target.value));
+  });
+  monsters.addEventListener('change', (e) => {
+    const row = e.target.closest('.balance-row');
+    if (e.target.type === 'number') {
+      e.target.value = setMonsterCount(row.dataset.id, Number(e.target.value));
+      return;
+    }
+    const ally = e.target.checked;
+    changeBalanceCombatant(row.dataset.id, (c) => {
+      if (ally) c.ally = true;
+      else delete c.ally;
+    });
+    row.classList.toggle('is-ally', ally);
+    refreshMonsterRows();
+    renderBalanceResult();
+  });
+}
+
 // ---- SAVED ENCOUNTERS ----
 // "Save encounter" stores every combatant in the turn order (with initiative, AC, HP, hidden state and
 // checkbox ticks) under a name, in this browser's local storage. In the Reference pane, "Saved Encounters"
@@ -3194,7 +3743,7 @@ function renderSavedEncounters() {
           const bits = ['Init ' + c.initiative];
           if (typeof c.ac === 'number') bits.push('AC ' + c.ac);
           if (typeof c.hp === 'number') bits.push('HP ' + c.hp + (typeof c.maxHp === 'number' ? '/' + c.maxHp : ''));
-          return '<li>' + escapeHtml(c.name) + (c.isHidden ? ' (hidden)' : '') + ' \u2014 ' + escapeHtml(bits.join(', ')) + '</li>';
+          return '<li>' + escapeHtml(c.name) + (getMonsterCount(c) > 1 ? ' \u00d7 ' + getMonsterCount(c) : '') + (c.ally === true ? ' (ally)' : '') + (c.isHidden ? ' (hidden)' : '') + ' \u2014 ' + escapeHtml(bits.join(', ')) + '</li>';
         })
         .join('');
       const count = enc.combatants.length;
@@ -3398,6 +3947,7 @@ async function deleteSavedEncounter(encId) {
 }
 
 function setupCounterAndEncounterEvents() {
+  setupEncounterBalance();
   const statBlockBody = document.getElementById('combatStatBlockBody');
   if (statBlockBody) {
     statBlockBody.addEventListener('change', (e) => {
@@ -3495,6 +4045,9 @@ const SC_PERIOD = '(?:short or long rest|short\\/long rest|short rest|long rest|
 const SC_NUMBER_WORDS = { one: 1, two: 2, three: 3, four: 4, five: 5, six: 6, seven: 7, eight: 8, nine: 9, ten: 10, eleven: 11, twelve: 12, once: 1, twice: 2, thrice: 3 };
 const SC_ORDINAL_WORDS = { first: '1st', second: '2nd', third: '3rd', fourth: '4th', fifth: '5th', sixth: '6th', seventh: '7th', eighth: '8th', ninth: '9th' };
 
+// "4/Day in Lair", "4 in Lair", "4 while in its lair": the number of uses a monster has in its lair.
+const SC_IN_LAIR = new RegExp('\\b(\\d+|one|two|three|four|five|six)(?:\\s*\\/\\s*' + SC_PERIOD + ')?\\s+(?:(?:while|when|if)\\s+)?(?:it\\s+is\\s+|it\'s\\s+)?in\\s+(?:its\\s+|the\\s+|their\\s+|his\\s+|her\\s+|a\\s+)?lair\\b', 'i');
+
 function scDecode(str) {
   return String(str)
     .replace(/&nbsp;/g, ' ')
@@ -3559,7 +4112,7 @@ function scParseBlocks(html) {
 function scUsageFromParen(paren) {
   if (/\brecharge/i.test(paren)) return { kind: 'recharge' };
 
-  const lair = /(\d+)\s*\/\s*day\s+in\s+(?:its\s+|the\s+|their\s+)?lair/i.exec(paren);
+  const lair = SC_IN_LAIR.exec(paren);
   const re = new RegExp('(\\d+)\\s*\\/\\s*(' + SC_PERIOD.slice(3, -1) + ')\\b', 'gi');
   const found = [];
   let m;
@@ -3569,10 +4122,10 @@ function scUsageFromParen(paren) {
   if (found.length === 0) return null;
 
   if (lair) {
-    const lairN = parseInt(lair[1], 10);
+    const lairN = scNumberFrom(lair[1]);
     const base = found.find((f) => f.index !== lair.index);
     const baseN = base ? base.n : lairN;
-    return { kind: 'uses', total: Math.max(lairN, baseN), base: Math.min(lairN, baseN), period: 'day' };
+    return { kind: 'uses', total: Math.max(lairN, baseN), base: Math.min(lairN, baseN), period: found[0].period };
   }
   return { kind: 'uses', total: found[0].n, base: found[0].n, period: found[0].period };
 }
@@ -3823,6 +4376,19 @@ function scLegendaryCountFromText(text) {
   return scNumberFrom(m[1] || m[2]);
 }
 
+// "Legendary Action Uses: 3 (4 in Lair)." -> { base: 3, total: 4 }. Older wordings ("can take 3 legendary
+// actions") are read too, with the number for the lair if it stands right after them. Returns null if the
+// text gives no number.
+function scLegendaryUses(text) {
+  const uses = /\blegendary\s+actions?\s+uses?\s*:\s*(\d+|one|two|three|four|five|six)\b/i.exec(text);
+  const base = uses ? scNumberFrom(uses[1]) : scLegendaryCountFromText(text);
+  if (base === null) return null;
+  const from = uses ? uses.index + uses[0].length : text.search(/\blegendary\s+actions?\b/i);
+  const lair = SC_IN_LAIR.exec(text.slice(from).split(/[.\n]/)[0]);
+  const lairN = lair ? scNumberFrom(lair[1]) : base;
+  return { base: Math.min(base, lairN), total: Math.max(base, lairN) };
+}
+
 // Some stat blocks have lore text pasted under the "Legendary Actions" heading (before, after, or around
 // the real actions). This decides whether one paragraph reads like a real legendary action.
 function scLegendaryBlockLooksReal(b) {
@@ -3830,7 +4396,7 @@ function scLegendaryBlockLooksReal(b) {
   const action = /^((?:[A-Za-z\u2019'-]+\s+){0,5}?)(makes?|uses?|moves?|casts?|attacks?|regains?|swims?|teleports?|exhales?|releases?|summons?|targets?)\b/;
   if (b.name && /\(\s*(costs?\s+)?\d+(?:-\d+)?\s+actions?\s*\)|\(\s*costs?\b/i.test(b.name)) return true;
   if (/can(?:'|\u2019)?t (?:take|use) this (?:legendary )?(?:action|option) again/i.test(b.text)) return true;
-  if (scLegendaryCountFromText((b.name ? b.name + '. ' : '') + b.text) !== null) return true;
+  if (scLegendaryUses((b.name ? b.name + ' ' : '') + b.text) !== null) return true;
   if (b.name && /^legendary actions/i.test(b.name)) return true;
   if (b.name && b.text.length <= 600) {
     const m = action.exec(b.text);
@@ -4142,17 +4708,16 @@ function scExtractGroups(html, spellIndex) {
   const legendaryReal = scLegendarySectionIsReal(blocks);
 
   // legendary action count: from a sentence, or from a name like "Legendary Actions (3/Turn)"
-  let legendaryCount = null;
+  let legendaryUses = null;
   blocks.forEach((b) => {
     if (!scSectionIsUsable(b.section, legendaryReal)) return;
-    const n = scLegendaryCountFromText((b.name ? b.name + '. ' : '') + b.text);
-    if (n !== null && legendaryCount === null) legendaryCount = n;
-    if (b.name && /^legendary actions?\b/i.test(b.name)) {
+    if (legendaryUses === null) legendaryUses = scLegendaryUses((b.name ? b.name + ' ' : '') + b.text);
+    if (legendaryUses === null && b.name && /^legendary actions?\b/i.test(b.name)) {
       const u = scNameUsage(b.name, b.text);
-      if (u && u.usage.kind === 'uses' && legendaryCount === null) legendaryCount = u.usage.total;
+      if (u && u.usage.kind === 'uses') legendaryUses = { base: u.usage.base, total: u.usage.total };
     }
   });
-  if (legendaryCount === null && legendaryReal) legendaryCount = 3;
+  if (legendaryUses === null && legendaryReal) legendaryUses = { base: 3, total: 3 };
   let legendaryAdded = false;
 
   blocks.forEach((b, bi) => {
@@ -4164,8 +4729,16 @@ function scExtractGroups(html, spellIndex) {
     if (!scSectionIsUsable(b.section, legendaryReal)) return;
     if (b.name) ctxName = b.name.replace(/[.\s]+$/, '');
 
-    if (b.section === 'Legendary Actions' && !legendaryAdded && legendaryCount !== null) {
-      add({ key: 'legendary-actions', kind: 'legendary', label: 'Legendary Actions', count: legendaryCount, usedByDefault: 0, tag: '' });
+    if (b.section === 'Legendary Actions' && !legendaryAdded && legendaryUses !== null) {
+      const lairExtra = legendaryUses.total - legendaryUses.base;
+      add({
+        key: 'legendary-actions',
+        kind: 'legendary',
+        label: 'Legendary Actions' + (lairExtra > 0 ? ' (' + legendaryUses.base + ', or ' + legendaryUses.total + ' in Lair)' : ''),
+        count: legendaryUses.total,
+        usedByDefault: lairExtra,
+        tag: ''
+      });
       legendaryAdded = true;
     }
 
@@ -4487,11 +5060,12 @@ function enrichStatBlock(block) {
   nodes.forEach((n) => enrichTextNode(n, refIndex));
 }
 
-// Makes every stat block inside rootEl (or rootEl itself) clickable.
+// Makes every stat block inside rootEl (or rootEl itself) clickable, and adds the roll buttons to its tables.
 function enrichStatBlocks(rootEl) {
   if (!rootEl) return;
   if (rootEl.matches && rootEl.matches('.stat-block')) enrichStatBlock(rootEl);
   rootEl.querySelectorAll('.stat-block').forEach(enrichStatBlock);
+  addTableRollers(rootEl);
 }
 
 // ---- DICE ROLL POP-UPS ----
@@ -5508,6 +6082,341 @@ function handleStatClick(el) {
   else if (el.dataset.ref) openStatReference(el.dataset.ref, el);
 }
 
+// ---- ROLL BUTTONS ON TABLES ----
+// Every table whose header is a die ("d6", "1d100", "d100 + Mod", ...) gets a small bar above it with a Roll
+// button. The button rolls that die, marks the matching row and shows it next to the button (with working links).
+// This is worked out from the table itself when its dropdown is filled, so a table added to a data file later,
+// or an imported stat block with such a table, gets its button without any extra work.
+// Three special kinds are supported as well:
+//   - a header such as "Bardic Insp. Die": the size of the die can be chosen
+//   - "Roll" above a column of numbers: a d20 plus a modifier
+//   - a table with one row of number ranges per situation (the Teleport spell): the situation can be chosen
+
+const TABLE_DIE_HEADER = /^(\d*)d\s?(\d+|%)(?:\s*\+\s*([^()]+?))?(?:\s*\(([^)]*)\))?$/i;
+
+function cellText(cell) {
+  return cell.textContent.replace(/[\u00a0\s]+/g, ' ').trim();
+}
+
+function parseTableDie(text) {
+  if (/^bardic insp\w*\.? die$/i.test(text)) return { count: 1, sides: 0, label: 'Bardic die' };
+  if (/^roll$/i.test(text)) return { count: 1, sides: 20, modifier: 'Mod', label: 'd20 + Mod' };
+  const m = TABLE_DIE_HEADER.exec(text);
+  if (!m) return null;
+  const count = m[1] ? parseInt(m[1], 10) : 1;
+  const sides = m[2] === '%' ? 100 : parseInt(m[2], 10);
+  const die = (count > 1 ? count : '') + 'd' + sides;
+  return { count: count, sides: sides, modifier: m[3] || '', label: die + (m[3] ? ' + ' + m[3] : '') + (m[4] ? ' (' + m[4] + ')' : '') };
+}
+
+// "01-20", "7", "00", "91+" -> { min, max }. "00" is 100 on a d100.
+function parseTableRange(text, sides) {
+  const m = /^(\d+)\s*(?:[-\u2013\u2014]\s*(\d+)|(\+))?$/.exec(text);
+  if (!m) return null;
+  const read = (digits) => (parseInt(digits, 10) === 0 ? sides || 100 : parseInt(digits, 10));
+  const min = read(m[1]);
+  const max = m[3] ? Infinity : m[2] ? read(m[2]) : min;
+  return max >= min ? { min: min, max: max } : null;
+}
+
+// Reads a table. Returns null (no roll button), or { rolls: [ { die, entries: [ { min, max, cells, values } ] } ] }
+// or, for the kind with one row per situation, { matrix: [ { name, entries } ], die }.
+function readRollTable(table) {
+  const rows = Array.from(table.rows);
+  let headerIndex = -1;
+  for (let i = 0; i < Math.min(rows.length, 2) && headerIndex === -1; i++) {
+    if (Array.from(rows[i].cells).some((cell) => parseTableDie(cellText(cell)))) headerIndex = i;
+  }
+  if (headerIndex === -1) return readMatrixRollTable(rows);
+
+  const headers = Array.from(rows[headerIndex].cells);
+  const dice = headers.map((cell) => parseTableDie(cellText(cell)));
+  const rolls = [];
+  dice.forEach((die, column) => {
+    if (!die) return;
+    // The columns that belong to this die: the first ones after it that are not dice themselves.
+    let first = column + 1;
+    while (first < headers.length && dice[first]) first += 1;
+    let last = first;
+    while (last < headers.length && !dice[last]) last += 1;
+    if (first >= headers.length) return;
+
+    const entries = [];
+    rows.slice(headerIndex + 1).forEach((row) => {
+      const range = row.cells[column] ? parseTableRange(cellText(row.cells[column]), die.sides) : null;
+      if (!range) return;
+      const values = [];
+      for (let c = first; c < last; c++) {
+        if (row.cells[c]) values.push({ header: cellText(headers[c]), cell: row.cells[c] });
+      }
+      entries.push({ min: range.min, max: range.max, cells: [row.cells[column]].concat(values.map((v) => v.cell)), values: values });
+    });
+    if (entries.length < 2) return;
+
+    // "d100 | Effect | d100 | Effect" is one table printed in two halves.
+    const sameDie = rolls.find((roll) => roll.die.label === die.label);
+    if (sameDie) sameDie.entries = sameDie.entries.concat(entries);
+    else rolls.push({ die: die, entries: entries });
+  });
+  return rolls.length > 0 ? { rolls: rolls } : null;
+}
+
+function readMatrixRollTable(rows) {
+  if (rows.length < 3 || rows[0].cells.length < 4) return null;
+  const headers = Array.from(rows[0].cells);
+  const matrix = [];
+  for (const row of rows.slice(1)) {
+    const entries = [];
+    for (let c = 1; c < row.cells.length; c++) {
+      const text = cellText(row.cells[c]);
+      const range = /^\d+[-\u2013]\d+$/.test(text) ? parseTableRange(text, 100) : null;
+      if (range) entries.push({ min: range.min, max: range.max, cells: [row.cells[c]], values: [{ header: '', cell: headers[c] }] });
+      else if (!/^[-\u2013\u2014]?$/.test(text)) return null;
+    }
+    if (entries.length === 0 || entries[0].min !== 1 || entries[entries.length - 1].max !== 100) return null;
+    matrix.push({ name: cellText(row.cells[0]), entries: entries });
+  }
+  return { matrix: matrix, die: { count: 1, sides: 100, label: 'd100' } };
+}
+
+function addTableRollers(rootEl) {
+  if (!rootEl) return;
+  rootEl.querySelectorAll('table:not([data-roll-table])').forEach((table) => {
+    const info = readRollTable(table);
+    table.dataset.rollTable = info ? '1' : '0';
+    if (!info) return;
+
+    const bar = document.createElement('div');
+    bar.className = 'table-roll-bar';
+    if (info.matrix) {
+      const select = document.createElement('select');
+      select.className = 'table-roll-select';
+      select.setAttribute('aria-label', 'Row');
+      info.matrix.forEach((row, i) => select.add(new Option(row.name, String(i))));
+      bar.appendChild(select);
+    }
+    (info.matrix ? [{ die: info.die }] : info.rolls).forEach((roll, i) => {
+      if (roll.die.sides === 0) {
+        const select = document.createElement('select');
+        select.className = 'table-roll-select';
+        select.setAttribute('aria-label', 'Size of the die');
+        [6, 8, 10, 12].forEach((sides) => select.add(new Option('d' + sides, String(sides))));
+        bar.appendChild(select);
+      }
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'btn-secondary table-roll-btn';
+      button.dataset.roll = String(i);
+      button.textContent = 'Roll ' + roll.die.label;
+      bar.appendChild(button);
+      if (roll.die.modifier) {
+        const input = document.createElement('input');
+        input.type = 'text';
+        input.inputMode = 'numeric';
+        input.className = 'table-roll-mod';
+        input.value = '+0';
+        input.setAttribute('aria-label', roll.die.modifier);
+        bar.appendChild(input);
+      }
+    });
+    const result = document.createElement('div');
+    result.className = 'table-roll-result hidden';
+    result.setAttribute('aria-live', 'polite');
+    bar.appendChild(result);
+    table.parentNode.insertBefore(bar, table);
+  });
+}
+
+// "12", "+12", "- 3" -> a whole number (0 when it is something else).
+function readTypedModifier(text) {
+  const value = parseInt(String(text).replace(/\u2212/g, '-').replace(/\s+/g, ''), 10);
+  return isNaN(value) ? 0 : value;
+}
+
+function formatTypedModifier(value) {
+  return (value < 0 ? '-' : '+') + Math.abs(value);
+}
+
+function rollTableFromButton(button) {
+  const bar = button.closest('.table-roll-bar');
+  const table = bar ? bar.nextElementSibling : null;
+  const info = table && table.tagName === 'TABLE' ? readRollTable(table) : null;
+  if (!info) return;
+  const select = bar.querySelector('.table-roll-select');
+  const roll = info.matrix
+    ? { die: info.die, entries: info.matrix[parseInt(select.value, 10)].entries }
+    : info.rolls[parseInt(button.dataset.roll, 10)];
+  const die = roll.die;
+  const sides = die.sides || parseInt(select.value, 10);
+
+  let rolled = 0;
+  for (let i = 0; i < die.count; i++) rolled += rollDie(sides);
+  const modInput = die.modifier && button.nextElementSibling;
+  const modifier = modInput ? readTypedModifier(modInput.value) : 0;
+  const total = rolled + modifier;
+
+  // A total outside the table (because of a modifier) counts as the lowest or the highest row.
+  const lowest = Math.min(...roll.entries.map((e) => e.min));
+  const highest = Math.max(...roll.entries.map((e) => e.max));
+  const wanted = modifier !== 0 ? Math.min(Math.max(total, lowest), highest) : total;
+  const entry = roll.entries.find((e) => wanted >= e.min && wanted <= e.max);
+
+  table.querySelectorAll('.table-roll-hit').forEach((cell) => cell.classList.remove('table-roll-hit'));
+  const result = bar.querySelector('.table-roll-result');
+  result.textContent = '';
+  result.classList.remove('hidden');
+
+  const number = document.createElement('strong');
+  number.textContent = (die.count > 1 ? die.count : '') + 'd' + sides + ' = ' + rolled +
+    (modifier !== 0 ? formatRollModifier(modifier) + ' = ' + total : '');
+  result.appendChild(number);
+  if (!entry) {
+    // For example the chase tables, where an 11 or higher on the d20 means that nothing happens.
+    result.appendChild(document.createElement('div')).textContent = 'Nothing happens.';
+    return;
+  }
+
+  entry.cells.forEach((cell) => cell.classList.add('table-roll-hit'));
+  entry.values.forEach((value) => {
+    const line = document.createElement('div');
+    if (entry.values.length > 1 && value.header) {
+      const label = document.createElement('em');
+      label.textContent = value.header + ': ';
+      line.appendChild(label);
+    }
+    Array.from(value.cell.cloneNode(true).childNodes).forEach((node) => line.appendChild(node));
+    result.appendChild(line);
+
+    // "Effect (1d10 x 10 hours)" in the header: the duration is rolled along with the table.
+    const duration = /\((\d*)d(\d+)(?:\s*[\u00d7x*]\s*(\d+))?\s+([a-z]+)\)/i.exec(value.header);
+    if (!duration) return;
+    let time = 0;
+    for (let i = 0; i < (parseInt(duration[1], 10) || 1); i++) time += rollDie(parseInt(duration[2], 10));
+    time *= parseInt(duration[3], 10) || 1;
+    const durationLine = document.createElement('div');
+    durationLine.innerHTML = '<em>Duration: </em>';
+    durationLine.appendChild(document.createTextNode(time + ' ' + (time === 1 ? duration[4].replace(/s$/, '') : duration[4])));
+    result.appendChild(durationLine);
+  });
+  result.querySelectorAll(':scope > div').forEach(enrichDiceIn);
+  updateScrollNav();
+}
+
+// ---- WEATHER GENERATOR ----
+// The controls are in generators-data.js (the "Weather" entry), together with the seasonal tables it rolls on.
+// The chosen options and the last two results are remembered.
+
+const WEATHER_STORAGE_KEY = 'dmScreenWeather';
+let weather = { season: 'Spring', modifier: 0, noSnow: false, slow: false, last: null, previous: null };
+
+function saveWeather() {
+  try {
+    localStorage.setItem(WEATHER_STORAGE_KEY, JSON.stringify(weather));
+  } catch (err) {
+    console.warn('Could not save the weather:', err);
+  }
+}
+
+function loadWeather() {
+  try {
+    const saved = JSON.parse(localStorage.getItem(WEATHER_STORAGE_KEY));
+    if (saved && WEATHER_SEASONS[saved.season]) weather = Object.assign(weather, saved);
+  } catch (err) {
+    console.warn('Could not load the weather:', err);
+  }
+}
+
+// Only the links of generators-data.js are ever shown, so a saved result is looked up again instead of trusted.
+function weatherLinkFor(result) {
+  const row = result && WEATHER_SEASONS[result.season] ? WEATHER_SEASONS[result.season][result.row] : null;
+  if (!row) return '';
+  return result.noSnow && row.noSnow ? row.noSnow : row.weather;
+}
+
+function renderWeather() {
+  document.querySelectorAll('.weather-season-btn').forEach((btn) => {
+    const chosen = btn.dataset.season === weather.season;
+    btn.classList.toggle('active', chosen);
+    btn.setAttribute('aria-pressed', String(chosen));
+  });
+  document.getElementById('weatherModInput').value = formatTypedModifier(weather.modifier);
+  document.getElementById('weatherNoSnow').checked = weather.noSnow;
+  document.getElementById('weatherSlow').checked = weather.slow;
+
+  const el = document.getElementById('weatherResult');
+  const link = weatherLinkFor(weather.last);
+  el.classList.toggle('hidden', !link);
+  if (!link) return;
+  const last = weather.last;
+  const modifier = toNumber(last.modifier, 0);
+  const lines = ['<div class="weather-result-main">' + link + '</div>'];
+  if (/weather-(high-winds|thunderstorm|blizzard)"/.test(link) || (/weather-strange/.test(link) && last.phenomenon === 5)) {
+    lines.push('<div>Wind direction (d4 = ' + toNumber(last.wind, 1) + '): ' + (['North', 'East', 'South', 'West'][last.wind - 1] || 'North') + '</div>');
+  }
+  if (/weather-strange/.test(link)) {
+    lines.unshift('<div class="weather-result-main">' + (WEATHER_PHENOMENA[last.phenomenon - 1] || WEATHER_PHENOMENA[0]) + '</div>');
+    lines[1] = '<div>' + link + ' (d6 = ' + toNumber(last.phenomenon, 1) + ')</div>';
+  }
+  lines.push('<div class="weather-result-note">' + last.season + ', d100 = ' + toNumber(last.roll, 1) +
+    (modifier !== 0 ? formatRollModifier(modifier) + ' = ' + (toNumber(last.roll, 1) + modifier) : '') + '</div>');
+  const before = weatherLinkFor(weather.previous);
+  if (before) lines.push('<div class="weather-result-note">Previous: ' + before + '</div>');
+  el.innerHTML = lines.join('');
+}
+
+function rollWeather() {
+  const rows = WEATHER_SEASONS[weather.season];
+  const roll = rollDie(100);
+  // Strange Phenomena needs a 100 on the die itself; the climate modifier can't cause or prevent it.
+  const total = roll === 100 ? 100 : Math.min(Math.max(roll + weather.modifier, 1), 99);
+  let row = rows.findIndex((r) => total <= r.max);
+  // Slowly changing weather: only one step up or down the table from the current weather.
+  const last = weather.last;
+  if (weather.slow && last && last.season === weather.season && rows[last.row]) {
+    row = last.row + Math.sign(row - last.row);
+  }
+  weather.previous = weather.last;
+  weather.last = {
+    season: weather.season, row: row, roll: roll, modifier: weather.modifier, noSnow: weather.noSnow,
+    wind: rollDie(4), phenomenon: rollDie(6)
+  };
+  saveWeather();
+  renderWeather();
+  updateScrollNav();
+}
+
+function setupWeatherAndTableRollers() {
+  document.addEventListener('click', (e) => {
+    const button = e.target.closest ? e.target.closest('.table-roll-btn') : null;
+    if (button) rollTableFromButton(button);
+  });
+  document.addEventListener('change', (e) => {
+    if (e.target.classList && e.target.classList.contains('table-roll-mod') && e.target.id !== 'weatherModInput') {
+      e.target.value = formatTypedModifier(readTypedModifier(e.target.value));
+    }
+  });
+
+  const roller = document.getElementById('weatherRoller');
+  if (!roller || typeof WEATHER_SEASONS === 'undefined') return;
+  loadWeather();
+  renderWeather();
+  const change = (values) => {
+    Object.assign(weather, values);
+    saveWeather();
+    renderWeather();
+  };
+  roller.addEventListener('click', (e) => {
+    const season = e.target.closest('.weather-season-btn');
+    if (season) change({ season: season.dataset.season });
+  });
+  document.getElementById('weatherModDown').addEventListener('click', () => change({ modifier: weather.modifier - 1 }));
+  document.getElementById('weatherModUp').addEventListener('click', () => change({ modifier: weather.modifier + 1 }));
+  document.getElementById('weatherModInput').addEventListener('change', (e) => change({ modifier: readTypedModifier(e.target.value) }));
+  document.getElementById('weatherNoSnow').addEventListener('change', (e) => change({ noSnow: e.target.checked }));
+  document.getElementById('weatherSlow').addEventListener('change', (e) => change({ slow: e.target.checked }));
+  document.getElementById('weatherRollBtn').addEventListener('click', rollWeather);
+}
+
 // ---- NPC REACTIONS ----
 
 // Rolls 2d6 and returns the sum.
@@ -5863,28 +6772,6 @@ function rollBuyMagicItemCheck() {
   html += ` = <strong>${total}</strong><br>${buyMagicItemResultForTotal(total)}`;
 
   document.getElementById('buyItemRollResult').innerHTML = html;
-}
-
-// Rolls 1d12 on the (optional) Magic Item Purchase Complication table.
-const BUY_MAGIC_ITEM_COMPLICATIONS = {
-  1: "The item is a fake, planted by an enemy.†",
-  2: "The item is stolen by the party's enemies.†",
-  3: "The item is cursed by a god.",
-  4: "The item's original owner will kill to reclaim it; the party's enemies spread news of its sale.†",
-  5: "The item is at the center of a dark prophecy.",
-  6: "The seller is murdered before the sale.",
-  7: "The seller is a devil looking to make a bargain.",
-  8: "The item is the key to freeing an evil entity.",
-  9: "A third party bids on the item, doubling its price.†",
-  10: "The item is an enslaved, intelligent entity.",
-  11: "The item is tied to a cult.",
-  12: "The party's enemies spread rumors that the item is an artifact of evil.†"
-};
-
-function rollBuyMagicItemComplication() {
-  const roll = rollDie(12);
-  document.getElementById('buyItemComplicationResult').innerHTML =
-    `<strong>d12 = ${roll}</strong>: ${BUY_MAGIC_ITEM_COMPLICATIONS[roll]}`;
 }
 
 // ---- DOWNTIME: CAROUSING CALCULATOR ----
@@ -6399,8 +7286,8 @@ function scrollPaneToEnd(paneId, toBottom) {
 // ====================================================================
 // IMPORT / EXPORT
 // ====================================================================
-// Export: one JSON file with everything this site keeps in the browser (turn order, round, time and date,
-// remembered players, saved encounters, imported stat blocks and spells).
+// Export: one JSON file with everything this site keeps in the browser (turn order, round, time and date, timers,
+// session notes, remembered players, saved encounters, imported stat blocks and spells).
 // Import: that same backup (it replaces everything after one confirmation), or files made by Improved
 // Initiative (library exports in the new or the old format, single stat block files, plain lists of stat
 // blocks, DnDAppFile XML). Improved Initiative files only ADD things; nothing is ever deleted by them.
@@ -7541,6 +8428,55 @@ function computeInnateRuns(groups) {
   return runs;
 }
 
+// The note a combatant from Improved Initiative gets on its row in the turn order: whatever was written in its
+// notes, and the text of its tags. Counter lines ("Web [1/1]") and the headings Improved Initiative writes above
+// them are left out, because those become checkboxes.
+function importedNoteText(state) {
+  const parts = String(state.CurrentNotes == null ? '' : state.CurrentNotes)
+    .split(/\r?\n/)
+    .map((line) => line.trim())
+    .filter((line) => line && !/\[\s*\d+\s*\/\s*\d+\s*\]$/.test(line) && !/^(innate )?spellcasting slots$/i.test(line));
+  (Array.isArray(state.Tags) ? state.Tags : []).forEach((tag) => {
+    const text = String((tag && typeof tag === 'object' ? tag.Text : tag) || '').trim();
+    if (text) parts.push(text);
+  });
+  return parts.join('; ');
+}
+
+// The names the combatants of an Improved Initiative encounter get on this site, in the same order.
+function importedCombatantNames(states) {
+  const baseNames = states.map((c) => String((c.StatBlock || c.Statblock).Name || 'Combatant'));
+  const seen = {};
+  return states.map((c, i) => {
+    const baseName = baseNames[i];
+    seen[baseName] = (seen[baseName] || 0) + 1;
+    if (c.Alias) return String(c.Alias);
+    if (baseNames.filter((n) => n === baseName).length > 1) return baseName + ' ' + (c.IndexLabel ? c.IndexLabel : seen[baseName]);
+    return baseName;
+  });
+}
+
+// Gives the combatants of an encounter that is already saved the notes from the file. Only combatants that never
+// had a note get one, so a note that was changed or removed on this site stays that way. Returns a changed copy
+// and the number of notes added.
+function addImportedNotes(encounter, states) {
+  const combatantsCopy = (encounter.combatants || []).slice();
+  const names = importedCombatantNames(states);
+  const used = new Set();
+  let added = 0;
+  states.forEach((c, i) => {
+    const wanted = names[i].trim().toLowerCase();
+    const index = combatantsCopy.findIndex((x, n) => !used.has(n) && String(x.name).trim().toLowerCase() === wanted);
+    if (index === -1) return;
+    used.add(index);
+    const note = importedNoteText(c);
+    if (!note || combatantsCopy[index].note !== undefined) return;
+    combatantsCopy[index] = Object.assign({}, combatantsCopy[index], { note: note });
+    added += 1;
+  });
+  return { encounter: Object.assign({}, encounter, { combatants: combatantsCopy }), added: added };
+}
+
 function convertIINotesToCounters(groups, notes, reactionsSpent) {
   const counters = {};
   const unmatched = [];
@@ -7773,7 +8709,7 @@ async function applyImportPlan(plan, decisions) {
     reconnected: [], stillWithoutStatBlock: [],
     encountersAdded: [], encountersSkipped: [], encountersEmpty: [],
     players: [],
-    countersConverted: 0, countersUnmatched: [],
+    notesAdded: 0, countersConverted: 0, countersUnmatched: [],
     warnings: []
   };
 
@@ -7865,11 +8801,13 @@ async function applyImportPlan(plan, decisions) {
 
   const existingNames = new Set(savedEncounters.map((e) => e.name.trim().toLowerCase()));
   const newEncounters = savedEncounters.slice();
+  const skippedEncounters = []; // already saved here: only notes are added to them
   plan.encounters.forEach((enc) => {
     let name = encounterFinalName(enc).trim() || 'Imported encounter';
     const clash = existingNames.has(name.toLowerCase());
     if (clash && decisions.encounters === 'skip') {
       result.encountersSkipped.push(name);
+      skippedEncounters.push({ name: name, states: enc.combatants.filter((c) => c && typeof c === 'object' && typeof (c.StatBlock || c.Statblock) === 'object') });
       return;
     }
 
@@ -7881,20 +8819,11 @@ async function applyImportPlan(plan, decisions) {
       return;
     }
 
-    const counts = {};
-    valid.forEach((x) => {
-      const n = String(x.sb.Name || '');
-      counts[n] = (counts[n] || 0) + 1;
-    });
-    const seen = {};
-    const converted = valid.map((x) => {
+    const names = importedCombatantNames(valid.map((x) => x.state));
+    const converted = valid.map((x, i) => {
       const sb = x.sb;
       const c = x.state;
-      const baseName = String(sb.Name || 'Combatant');
-      seen[baseName] = (seen[baseName] || 0) + 1;
-      let displayName = baseName;
-      if (c.Alias) displayName = String(c.Alias);
-      else if (counts[baseName] > 1) displayName = baseName + ' ' + (c.IndexLabel ? c.IndexLabel : seen[baseName]);
+      const displayName = names[i];
 
       const maxHp = toNumber(c.MaxHP !== undefined ? c.MaxHP : sb.HP && sb.HP.Value, null);
       const hp = toNumber(c.CurrentHP, maxHp);
@@ -7907,6 +8836,11 @@ async function applyImportPlan(plan, decisions) {
         hp: hp,
         maxHp: maxHp
       };
+      const note = importedNoteText(c);
+      if (note) {
+        combatant.note = note;
+        result.notesAdded += 1;
+      }
 
       const isPlayer = !!(sb.Player || c.PersistentCharacterId);
       if (isPlayer) {
@@ -7960,6 +8894,14 @@ async function applyImportPlan(plan, decisions) {
     });
   }
   const newCombatants = reconnect(combatants, 'Turn order');
+  skippedEncounters.forEach((skipped) => {
+    const index = newEncounters.findIndex((e) => e.name.trim().toLowerCase() === skipped.name.toLowerCase());
+    if (index === -1) return;
+    const withNotes = addImportedNotes(newEncounters[index], skipped.states);
+    if (withNotes.added === 0) return;
+    newEncounters[index] = withNotes.encounter;
+    result.notesAdded += withNotes.added;
+  });
 
   // 4. store everything. The library goes first, in a single transaction: if it fails, nothing has changed yet.
   if (puts.length > 0) {
@@ -7978,7 +8920,7 @@ async function applyImportPlan(plan, decisions) {
   savedEncounters = newEncounters;
   combatants = newCombatants;
   if (result.encountersAdded.length > 0) lastEncounterName = result.encountersAdded[result.encountersAdded.length - 1];
-  if (result.encountersAdded.length > 0 || result.reconnected.length > 0) {
+  if (result.encountersAdded.length > 0 || result.reconnected.length > 0 || result.notesAdded > 0) {
     if (!persistSavedEncounters(true)) {
       result.warnings.push('The saved encounters could not be stored in the browser (its storage is full or blocked). They are available until this page is closed.');
     }
@@ -7998,7 +8940,7 @@ async function applyImportPlan(plan, decisions) {
 // ---- BACKUP: restore ----
 
 function describeBackup(data) {
-  const info = { combatants: 0, encounters: 0, creatures: 0, spells: 0, players: 0 };
+  const info = { combatants: 0, encounters: 0, creatures: 0, spells: 0, players: 0, timers: 0, noteWords: 0, hasNotes: false };
   Object.keys(data).forEach((key) => {
     if (key.indexOf('Creatures.') === 0) info.creatures += 1;
     else if (key.indexOf('Spells.') === 0) info.spells += 1;
@@ -8010,6 +8952,13 @@ function describeBackup(data) {
   }
   const encs = data[SAVED_ENCOUNTERS_KEY];
   if (encs && typeof encs === 'object') info.encounters = Array.isArray(encs.encounters) ? encs.encounters.length : 0;
+  const timerData = data[TIMERS_KEY];
+  if (timerData && typeof timerData === 'object') info.timers = Array.isArray(timerData.timers) ? timerData.timers.length : 0;
+  const notes = data[SESSION_NOTES_KEY];
+  if (notes && typeof notes === 'object' && typeof notes.text === 'string') {
+    info.hasNotes = true;
+    info.noteWords = countWords(notes.text);
+  }
   return info;
 }
 
@@ -8025,6 +8974,15 @@ async function restoreBackup(data) {
       localEntries.push([key, typeof value === 'string' ? value : JSON.stringify(value)]);
     }
   });
+
+  // A backup made before the session notes existed has none in it: the current notes are then kept.
+  if (!describeBackup(data).hasNotes) {
+    saveSessionNotes();
+    const currentNotes = localStorage.getItem(SESSION_NOTES_KEY);
+    const position = localEntries.findIndex((pair) => pair[0] === SESSION_NOTES_KEY);
+    if (position !== -1) localEntries.splice(position, 1);
+    if (currentNotes !== null) localEntries.push([SESSION_NOTES_KEY, currentNotes]);
+  }
 
   // Remember what is there now, so a failure half-way can put it back.
   const previous = [];
@@ -8219,6 +9177,7 @@ function buildResultSpec(result, problems, plan) {
   nameLines(result.encountersAdded, (n) => '"' + n + '" saved encounter imported', (c) => c + ' saved encounters imported').forEach((l) => lines.push(l));
   nameLines(result.embeddedAdded, (n) => n + ' stat block created from a saved encounter', (c) => c + ' stat blocks created from saved encounters').forEach((l) => lines.push(l));
   nameLines(result.reconnected, (n) => n + ' has its stat block again', (c) => c + ' combatants have their stat block again').forEach((l) => lines.push(l));
+  if (result.notesAdded > 0) lines.push(plural(result.notesAdded, 'combatant note', 'combatant notes') + ' imported');
   nameLines(result.players, (n) => n + ': AC and max HP remembered', (c) => c + ' players: AC and max HP remembered').forEach((l) => lines.push(l));
 
   const notes = [];
@@ -8433,9 +9392,12 @@ async function runBackupRestore(backups, payloads, problems) {
     plural(info.creatures, 'imported stat block', 'imported stat blocks'),
     plural(info.spells, 'imported spell', 'imported spells'),
     plural(info.players, 'remembered player', 'remembered players'),
-    'the round counter, the time and the date'
+    plural(info.timers, 'timer', 'timers')
   ];
-  const warnBlocks = [{ type: 'lines', heading: 'Warning', kind: 'error', lines: ['This replaces EVERYTHING this site has saved in the browser (turn order, saved encounters, imported stat blocks and spells, time and date, remembered players) with the contents of the backup. This cannot be undone.'] }];
+  if (info.hasNotes) contents.push('session notes (' + plural(info.noteWords, 'word', 'words') + ')');
+  contents.push('the round counter, the time and the date');
+  if (!info.hasNotes) extra.push('This backup has no session notes in it, so your current session notes are kept.');
+  const warnBlocks = [{ type: 'lines', heading: 'Warning', kind: 'error', lines: ['This replaces EVERYTHING this site has saved in the browser (turn order, saved encounters, imported stat blocks and spells, time and date, timers, remembered players' + (info.hasNotes ? ', session notes' : '') + ') with the contents of the backup. This cannot be undone.'] }];
   if (extra.length > 0) warnBlocks.push({ type: 'lines', heading: 'Notes', kind: 'warn', lines: extra });
   const answer = await showImportScreen({
     title: 'Restore this backup?',
@@ -8488,6 +9450,7 @@ async function exportBackup() {
   }
   try {
     save(); // make sure what is on screen is what is stored
+    if (!saveSessionNotes()) throw new Error('the session notes could not be saved');
     const out = {};
     out[BACKUP_MARKER_KEY] = { Version: BACKUP_VERSION, App: 'DM Screen', ExportedAt: new Date().toISOString() };
 
@@ -8593,6 +9556,326 @@ function setupImportExport() {
 }
 
 
+// ====================================================================
+// TIMERS ON THE IN-WORLD CLOCK
+// ====================================================================
+// Small timers in the top bar (a torch, a spell, a rest). Each one stores the in-world moment it ends, so
+// every change of the clock or the date moves all of them, forward or back. save() calls syncTimers, and
+// every change of the clock or the date ends with save().
+
+const TIMERS_KEY = 'dmScreenTimers';
+const TIMER_RED_PART = 0.2; // the bar turns red when this part of the time (or less) is left
+
+let timers = []; // list of { id, name, source, start, end }, start and end in in-world minutes (see getClockMoment)
+let timersReady = false;
+let timersMoment = null; // the in-world moment the timers were last drawn for
+const timerAlertShownAt = new Map(); // timer id -> when its pop-up appeared (real time), so a redraw doesn't start the fading over
+let editedTimerId = null; // the timer that is open in the small window, or null for a new one
+
+// The current in-world date and time as one number of minutes, counted from a fixed day.
+function getClockMoment() {
+  const year = dateState.year - (dateState.month <= 2 ? 1 : 0);
+  const monthFromMarch = (dateState.month + 9) % 12;
+  const days =
+    365 * year + Math.floor(year / 4) - Math.floor(year / 100) + Math.floor(year / 400) +
+    Math.floor((153 * monthFromMarch + 2) / 5) + dateState.day;
+  const startMinutes = parseTimeToMinutes(timeState.startTime);
+  const minutes = (startMinutes === null ? 0 : startMinutes) + timeState.durHours * 60 + timeState.durMinutes;
+  return days * 1440 + (((minutes % 1440) + 1440) % 1440);
+}
+
+// 50 = "50m", 110 = "1h 50m", 480 = "8h", 3000 = "2d 2h"
+function formatTimerLength(totalMinutes) {
+  const days = Math.floor(totalMinutes / 1440);
+  const hours = Math.floor((totalMinutes % 1440) / 60);
+  const minutes = totalMinutes % 60;
+  const parts = [];
+  if (days > 0) parts.push(days + 'd');
+  if (hours > 0) parts.push(hours + 'h');
+  if (minutes > 0) parts.push(minutes + 'm');
+  return parts.slice(0, 2).join(' ') || '0m';
+}
+
+function loadTimers() {
+  try {
+    const data = JSON.parse(localStorage.getItem(TIMERS_KEY));
+    const list = data && Array.isArray(data.timers) ? data.timers : [];
+    timers = list
+      .filter((t) => t && Number.isFinite(t.start) && Number.isFinite(t.end) && t.end > t.start)
+      .map((t) => ({ id: String(t.id), name: String(t.name || 'Timer'), source: String(t.source || ''), start: t.start, end: t.end }));
+  } catch (err) {
+    console.warn('Could not load the timers:', err);
+  }
+}
+
+function saveTimers() {
+  if (suspendSaving) return;
+  try {
+    localStorage.setItem(TIMERS_KEY, JSON.stringify({ timers }));
+  } catch (err) {
+    showToast('The timers could not be saved: ' + (err && err.message ? err.message : err), 6000);
+  }
+}
+
+// Called by save(): redraws the timers, but only when the in-world clock or date has changed.
+function syncTimers() {
+  if (!timersReady || getClockMoment() === timersMoment) return;
+  renderTimers();
+}
+
+function changeTimers(newTimers) {
+  timers = newTimers;
+  saveTimers();
+  renderTimers();
+}
+
+function removeTimer(id) {
+  changeTimers(timers.filter((t) => t.id !== id));
+}
+
+// "Again" in the pop-up: the same timer, started over from the current in-world time.
+function restartTimer(id) {
+  const now = getClockMoment();
+  changeTimers(timers.map((t) => (t.id === id ? Object.assign({}, t, { start: now, end: now + (t.end - t.start) }) : t)));
+}
+
+function renderTimers() {
+  const list = document.getElementById('timerList');
+  const addBtn = document.getElementById('timerAddBtn');
+  if (!list || !addBtn) return;
+  const now = getClockMoment();
+  timersMoment = now;
+  timers.sort((a, b) => a.end - b.end);
+
+  // A timer that has ended is only shown in its pop-up.
+  const running = timers.filter((t) => t.end > now);
+  addBtn.classList.toggle('has-timers', running.length > 0);
+  list.classList.toggle('two-columns', running.length > 3);
+  list.innerHTML = running
+    .map((t) => {
+      const left = t.end - now;
+      const partLeft = Math.min(1, Math.max(0, left / (t.end - t.start)));
+      const state = partLeft <= TIMER_RED_PART ? ' ending' : '';
+      const title = t.name + (t.source ? ' (' + t.source + ')' : '') + ': ' + formatTimerLength(left) + ' left, ends ' + formatMinutesToTimeString(t.end);
+      return (
+        '<button type="button" class="timer-chip' + state + '" data-timer-id="' + escapeHtml(t.id) + '" title="' + escapeHtml(title) + '">' +
+        '<span class="timer-name">' + escapeHtml(t.name) + (t.source ? ' <span class="timer-source">' + escapeHtml(t.source) + '</span>' : '') + '</span>' +
+        '<span class="timer-left">' + formatTimerLength(left) + '</span>' +
+        '<span class="timer-bar"><span style="width:' + Math.round((1 - partLeft) * 100) + '%"></span></span></button>'
+      );
+    })
+    .join('');
+
+  renderTimerAlerts(now);
+}
+
+// One small pop-up for each timer that has ended. It fades away and closes itself (see timer-alert-fade in
+// styles.css for how long that takes), and then the timer is removed.
+function renderTimerAlerts(now) {
+  const box = document.getElementById('timerAlerts');
+  if (!box) return;
+  const ended = timers.filter((t) => t.end <= now);
+  Array.from(timerAlertShownAt.keys()).forEach((id) => {
+    if (!ended.some((t) => t.id === id)) timerAlertShownAt.delete(id);
+  });
+  ended.forEach((t) => {
+    if (!timerAlertShownAt.has(t.id)) timerAlertShownAt.set(t.id, Date.now());
+  });
+  box.innerHTML =
+    (ended.length > 1 ? '<button type="button" class="btn-secondary timer-alert-clear" data-timer-action="close-all">&times; Close all</button>' : '') +
+    ended
+      .map((t) =>
+        '<div class="timer-alert" data-timer-id="' + escapeHtml(t.id) + '" style="animation-delay:-' + Math.max(0, Date.now() - timerAlertShownAt.get(t.id)) + 'ms">' +
+        '<div class="timer-alert-text"><strong>' + escapeHtml(t.name) + '</strong> ended' +
+        '<span class="timer-alert-info">' + (t.source ? escapeHtml(t.source) + ' &middot; ' : '') + formatTimerLength(t.end - t.start) + ' &middot; ' + formatMinutesToTimeString(t.end) + '</span></div>' +
+        '<button type="button" class="btn-secondary" data-timer-action="again">Again</button>' +
+        '<button type="button" class="timer-alert-close" data-timer-action="close" aria-label="Close">&times;</button></div>'
+      )
+      .join('');
+}
+
+// Names offered in the "Who" field: the players in the turn order and the remembered players.
+function getTimerSourceNames() {
+  const names = new Map();
+  combatants.filter((c) => !c.statBlockId).forEach((c) => names.set(String(c.name).trim().toLowerCase(), String(c.name).trim()));
+  Object.keys(playerProfiles).forEach((key) => {
+    if (!names.has(key)) names.set(key, key.replace(/(^|[\s-])\S/g, (letter) => letter.toUpperCase()));
+  });
+  return Array.from(names.values()).filter(Boolean).sort((a, b) => a.localeCompare(b));
+}
+
+function setTimerFormLength(minutes) {
+  document.getElementById('timerHoursInput').value = Math.floor(minutes / 60);
+  document.getElementById('timerMinutesInput').value = minutes % 60;
+}
+
+function getTimerFormLength() {
+  const read = (id) => Math.max(0, parseInt(document.getElementById(id).value, 10) || 0);
+  return read('timerHoursInput') * 60 + read('timerMinutesInput');
+}
+
+function openTimerForm(id) {
+  const timer = timers.find((t) => t.id === id) || null;
+  editedTimerId = timer ? timer.id : null;
+  document.getElementById('timerNameInput').value = timer ? timer.name : '';
+  document.getElementById('timerSourceInput').value = timer ? timer.source : '';
+  setTimerFormLength(timer ? Math.max(0, timer.end - getClockMoment()) : 60);
+  document.getElementById('timerLengthLabel').textContent = timer ? 'Time left' : 'How long';
+  document.getElementById('timerSaveBtn').textContent = timer ? 'Save' : 'Start';
+  document.getElementById('timerDeleteBtn').classList.toggle('hidden', !timer);
+  document.getElementById('timerSourceNames').innerHTML = getTimerSourceNames().map((name) => '<option value="' + escapeHtml(name) + '"></option>').join('');
+  document.getElementById('timerForm').classList.remove('hidden');
+  document.getElementById('timerNameInput').focus();
+}
+
+function closeTimerForm() {
+  document.getElementById('timerForm').classList.add('hidden');
+  editedTimerId = null;
+}
+
+function submitTimerForm() {
+  const length = getTimerFormLength();
+  if (length <= 0) {
+    showToast('Enter how long the timer is');
+    return;
+  }
+  const now = getClockMoment();
+  const name = document.getElementById('timerNameInput').value.trim() || 'Timer';
+  const source = document.getElementById('timerSourceInput').value.trim();
+  const edited = timers.find((t) => t.id === editedTimerId);
+  if (edited) {
+    const changed = Object.assign({}, edited, { name: name, source: source });
+    if (length !== Math.max(0, edited.end - now)) {
+      // A longer time than the timer ever had (or an ended timer) starts a new, empty bar.
+      if (edited.end <= now || length > edited.end - edited.start) changed.start = now;
+      changed.end = now + length;
+    }
+    changeTimers(timers.map((t) => (t.id === edited.id ? changed : t)));
+  } else {
+    changeTimers(timers.concat([{ id: 't-' + Date.now() + '-' + Math.floor(Math.random() * 100000), name: name, source: source, start: now, end: now + length }]));
+  }
+  closeTimerForm();
+}
+
+function setupTimers() {
+  const area = document.getElementById('timerArea');
+  const form = document.getElementById('timerForm');
+  const list = document.getElementById('timerList');
+  if (!area || !form || !list) return;
+  loadTimers();
+  timersReady = true;
+  renderTimers();
+
+  document.getElementById('timerAddBtn').addEventListener('click', () => {
+    if (form.classList.contains('hidden') || editedTimerId !== null) openTimerForm(null);
+    else closeTimerForm();
+  });
+  list.addEventListener('click', (e) => {
+    const chip = e.target.closest('.timer-chip');
+    if (chip) openTimerForm(chip.dataset.timerId);
+  });
+  // With more timers than fit, the wheel scrolls the timers and not the panes below.
+  list.addEventListener('wheel', (e) => {
+    if (list.scrollHeight > list.clientHeight) e.stopPropagation();
+  }, { passive: true });
+  form.addEventListener('submit', (e) => {
+    e.preventDefault();
+    submitTimerForm();
+  });
+  form.addEventListener('click', (e) => {
+    const preset = e.target.closest('[data-timer-minutes]');
+    if (!preset) return;
+    setTimerFormLength(parseInt(preset.dataset.timerMinutes, 10));
+  });
+  document.getElementById('timerDeleteBtn').addEventListener('click', () => {
+    removeTimer(editedTimerId);
+    closeTimerForm();
+  });
+  document.getElementById('timerCancelBtn').addEventListener('click', closeTimerForm);
+  form.addEventListener('keydown', (e) => {
+    if (e.key === 'Escape') closeTimerForm();
+  });
+  document.addEventListener('pointerdown', (e) => {
+    if (!form.classList.contains('hidden') && !area.contains(e.target)) closeTimerForm();
+  });
+
+  document.getElementById('timerAlerts').addEventListener('animationend', (e) => {
+    if (e.target.classList.contains('timer-alert')) removeTimer(e.target.dataset.timerId);
+  });
+  document.getElementById('timerAlerts').addEventListener('click', (e) => {
+    const btn = e.target.closest('[data-timer-action]');
+    if (!btn) return;
+    if (btn.dataset.timerAction === 'close-all') {
+      const now = getClockMoment();
+      changeTimers(timers.filter((t) => t.end > now));
+      return;
+    }
+    const id = btn.closest('.timer-alert').dataset.timerId;
+    if (btn.dataset.timerAction === 'again') restartTimer(id);
+    else removeTimer(id);
+  });
+}
+
+// ====================================================================
+// SESSION NOTES
+// ====================================================================
+// One running text box below Reference Information. It saves itself shortly after typing stops. The key
+// starts with "dmScreen", so Export puts it in the backup and Import brings it back.
+
+const SESSION_NOTES_KEY = 'dmScreenSessionNotes';
+
+let sessionNotesTimeout = null;
+let sessionNotesReady = false;
+
+// Returns false if the browser could not store the notes.
+function saveSessionNotes() {
+  clearTimeout(sessionNotesTimeout);
+  sessionNotesTimeout = null;
+  if (suspendSaving || !sessionNotesReady) return true;
+  try {
+    localStorage.setItem(SESSION_NOTES_KEY, JSON.stringify({ text: document.getElementById('sessionNotesInput').value }));
+    return true;
+  } catch (err) {
+    showToast('The session notes could not be saved: ' + (err && err.message ? err.message : err), 6000);
+    return false;
+  }
+}
+
+function countWords(text) {
+  return (String(text || '').match(/\S+/g) || []).length;
+}
+
+function setupSessionNotes() {
+  const box = document.getElementById('sessionNotes');
+  const input = document.getElementById('sessionNotesInput');
+  if (!box || !input) return;
+
+  try {
+    const data = JSON.parse(localStorage.getItem(SESSION_NOTES_KEY));
+    if (data && typeof data.text === 'string') input.value = data.text;
+  } catch (err) {
+    console.warn('Could not load the session notes:', err);
+  }
+  sessionNotesReady = true;
+
+  // The box is as tall as its text: an invisible copy of the text behind the field sets the height (see styles.css).
+  const fitHeight = () => {
+    box.dataset.text = input.value + ' ';
+  };
+  fitHeight();
+
+  input.addEventListener('input', () => {
+    fitHeight();
+    clearTimeout(sessionNotesTimeout);
+    sessionNotesTimeout = setTimeout(saveSessionNotes, 400);
+  });
+  input.addEventListener('blur', saveSessionNotes);
+  window.addEventListener('pagehide', saveSessionNotes);
+  document.addEventListener('visibilitychange', () => {
+    if (document.visibilityState === 'hidden') saveSessionNotes();
+  });
+}
+
 // ---- WIRING EVERYTHING UP ----
 
 document.addEventListener('DOMContentLoaded', () => {
@@ -8654,7 +9937,10 @@ document.addEventListener('DOMContentLoaded', () => {
   loadSavedEncounters();
   renderSavedEncounters();
   setupCounterAndEncounterEvents();
+  setupWeatherAndTableRollers();
   setupImportExport();
+  setupTimers();
+  setupSessionNotes();
   loadImportedLibrary();
 
   // Restore the Reference pane's open/closed dropdowns from this
@@ -8817,6 +10103,12 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
 
+    const noteBtn = e.target.closest('.note-btn');
+    if (noteBtn) {
+      handleNoteButton(noteBtn);
+      return;
+    }
+
     const upBtn = e.target.closest('.tie-up');
     if (upBtn) {
       moveTieUp(upBtn.dataset.id);
@@ -8864,11 +10156,17 @@ document.addEventListener('DOMContentLoaded', () => {
     if (row) toggleSelect(row.dataset.id);
   });
 
+  // Keeps the note field focused while its own note button is pressed, so the button knows it was open
+  document.getElementById('trackerList').addEventListener('mousedown', (e) => {
+    if (e.target.closest('.note-btn')) e.preventDefault();
+  });
+
   // Saving edits made to a name or initiative field once you click away
   document.getElementById('trackerList').addEventListener('focusout', (e) => {
     if (e.target.classList.contains('row-name')) commitNameEdit(e.target);
     else if (e.target.classList.contains('row-ini')) commitIniEdit(e.target);
     else if (e.target.classList.contains('row-stat')) commitStatEdit(e.target);
+    else if (e.target.classList.contains('row-note')) commitNoteEdit(e.target);
   });
 
   // Pressing Enter in a name/initiative field also saves it
@@ -8877,7 +10175,8 @@ document.addEventListener('DOMContentLoaded', () => {
       e.key === 'Enter' &&
       (e.target.classList.contains('row-name') ||
         e.target.classList.contains('row-ini') ||
-        e.target.classList.contains('row-stat'))
+        e.target.classList.contains('row-stat') ||
+        e.target.classList.contains('row-note'))
     ) {
       e.target.blur();
     }
@@ -8994,7 +10293,10 @@ document.addEventListener('DOMContentLoaded', () => {
       return;
     }
     const sourceDetails = ref.closest('details');
-    openReference(ref.dataset.ref, sourceDetails ? sourceDetails.id : null);
+    const place = ref.dataset.focus
+      ? { focusId: ref.dataset.focus }
+      : ref.dataset.rollTable ? { table: parseInt(ref.dataset.rollTable, 10) } : null;
+    openReference(ref.dataset.ref, sourceDetails ? sourceDetails.id : null, place);
   });
 
   // Clickable text inside stat blocks (dice rolls, spells, conditions).
@@ -9050,6 +10352,24 @@ document.addEventListener('DOMContentLoaded', () => {
     });
   });
 
+  // Dice roller: typed rolls (Enter or the Roll button)
+  document.getElementById('diceTypedForm').addEventListener('submit', (e) => {
+    e.preventDefault();
+    rollTypedDice();
+  });
+  document.getElementById('diceTypedInput').addEventListener('input', (e) => {
+    e.target.classList.remove('input-error');
+    setTypedRollActive(true);
+  });
+  document.getElementById('diceTypedInput').addEventListener('click', () => setTypedRollActive(true));
+  document.querySelectorAll('.dice-count-row, .die-buttons').forEach((el) => {
+    ['click', 'input'].forEach((type) => el.addEventListener(type, () => setTypedRollActive(false)));
+  });
+
+  // Dice roller and mob attack calculator: "+" in front of 0 and positive modifiers
+  setUpSignedField(document.getElementById('modifierInput'));
+  setUpSignedField(document.getElementById('mobBonusInput'));
+
   // Dice roller: clear button
   document.getElementById('diceClearBtn').addEventListener('click', clearDiceRoller);
 
@@ -9098,7 +10418,6 @@ document.addEventListener('DOMContentLoaded', () => {
   document.getElementById('buyItemMoneySpent').addEventListener('input', computeBuyMagicItemSearchBonus);
   document.getElementById('buyItemTimeSpent').addEventListener('input', computeBuyMagicItemSearchBonus);
   document.getElementById('buyItemRollBtn').addEventListener('click', rollBuyMagicItemCheck);
-  document.getElementById('buyItemComplicationBtn').addEventListener('click', rollBuyMagicItemComplication);
 
   // Downtime — Carousing, Crime, Gambling, Pit Fighting: each is a
   // single "roll the checks" button (all involve real dice, so there's
@@ -9145,7 +10464,7 @@ document.addEventListener('DOMContentLoaded', () => {
         updateScrollNav();
       });
       document.querySelectorAll(
-        '.app-header, #paneGroup, #paneGroup > *, #paneInitiative > *, #paneDice, #paneDice > *, #combatReferencePopups, #paneLookup, .lookup-panel'
+        '.app-header, #paneGroup, #paneGroup > *, #paneInitiative > *, #paneDice, #paneDice > *, #combatReferencePopups, #paneLookup, .lookup-panel, #sessionNotes'
       ).forEach((el) => sizeWatcher.observe(el));
     }
 
